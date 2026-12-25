@@ -509,7 +509,7 @@ private struct CursorPreview: View {
         let line = Color(white: dark ? 0.3 : 0.87)
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
-                ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0).frame(width: 8, height: 8) }
+                ForEach(0..<3) { _ in Circle().fill(Color(white: dark ? 0.42 : 0.72)).frame(width: 8, height: 8) }
                 Spacer()
             }
             .padding(.horizontal, 11)
@@ -531,6 +531,6 @@ private struct CursorPreview: View {
         .clipShape(UnevenRoundedRectangle(topLeadingRadius: 9, topTrailingRadius: 9))
         .padding(.horizontal, 24)
         .padding(.top, 20)
-        .background(dark ? Color(red: 0.09, green: 0.13, blue: 0.23) : Color(red: 0.73, green: 0.82, blue: 0.95))
+        .background(Color(white: dark ? 0.07 : 0.82))
     }
 }

@@ -1,9 +1,10 @@
 import AppKit
 import SkyfallSession
+import SkyfallTheme
 import SwiftUI
 
 // ---------------------------------------------------------------------------
-// ReadmeDemo — the README's animation, drawn from the app's own views: the orb
+// ReadmeDemo — the README's animation, drawn from the app's own views: the pill
 // unfolds into the bar, a request is typed, the card grows out of the bar, asks,
 // and folds away again. scripts/make_ui_demo.sh turns the frames into the GIF.
 //
@@ -13,7 +14,7 @@ import SwiftUI
 /// One frame of the animation.
 private struct DemoFrame {
     var snapshot: SessionSnapshot
-    /// 0 the orb, 1 the bar.
+    /// 0 the pill, 1 the bar.
     var bar: Double = 1
     /// 0 behind the bar, 1 the card.
     var card: Double = 0
@@ -25,16 +26,20 @@ private struct DemoFrame {
 
 @MainActor
 enum ReadmeDemo {
-    static let size = NSSize(width: 860, height: 360)
+    static let size = NSSize(width: 860, height: 430)
     private static let step = 0.05
     private static let bottom: CGFloat = 34
 
     static func render(to dir: URL) throws {
         let frames = timeline()
         var list = "ffconcat version 1.0\n"
+        var time = 0.0
         for (index, frame) in frames.enumerated() {
             let name = String(format: "demo-%03d", index)
-            try Snapshots.renderInWindow(stage(frame), size: size, dark: false, to: dir, name: name)
+            try Snapshots.renderInWindow(
+                stage(frame).environment(\.waveformTime, time), size: size, dark: true, to: dir, name: name
+            )
+            time += frame.seconds
             list += "file '\(name).png'\nduration \(String(format: "%.2f", frame.seconds))\n"
         }
         // The concat demuxer only keeps the last duration when a file follows.
@@ -137,7 +142,7 @@ enum ReadmeDemo {
         var unfolded = bar
         unfolded.typing = true
         let barSize = NSHostingView(rootView: unfolded).fittingSize
-        let orb = CGPoint(x: barSize.width / 2, y: barSize.height / 2)
+        let pill = CGPoint(x: barSize.width / 2, y: barSize.height / 2)
         let cardSize = CGSize(width: SkyfallCardView.width, height: frame.cardHeight)
 
         let shadows = ImageRenderer(content: onStage {
@@ -145,7 +150,7 @@ enum ReadmeDemo {
                 LiveCardShadow.Morph(progress: frame.card, cardSize: cardSize, barHeight: barSize.height)
                     .padding(-PanelShadow.margin)
             }
-            FoldingBarShadow.Morph(progress: frame.bar, barSize: barSize, orbCenter: orb)
+            FoldingBarShadow.Morph(progress: frame.bar, barSize: barSize, pillCenter: pill)
                 .padding(-PanelShadow.margin)
         })
         shadows.scale = 2
@@ -156,7 +161,7 @@ enum ReadmeDemo {
                     open: true, cardSize: cardSize, barHeight: barSize.height
                 )
             }
-            BarMorph(progress: frame.bar, bar: bar, expanded: frame.bar > 0, barSize: barSize, orbCenter: orb)
+            BarMorph(progress: frame.bar, bar: bar, expanded: frame.bar > 0, barSize: barSize, pillCenter: pill)
                 .overlay(alignment: .leading) {
                     if let typed = frame.typed, frame.bar == 1 { field(typed) }
                 }
@@ -175,11 +180,12 @@ enum ReadmeDemo {
     /// The text field over the status line. In the app that is an AppKit panel
     /// of its own; like it, this one scrolls to the caret.
     private static func field(_ text: String) -> some View {
-        let width = (text as NSString).size(withAttributes: [.font: NSFont.preferredFont(forTextStyle: .callout)]).width
+        let width = (text as NSString).size(withAttributes: [.font: RequestFieldController.font]).width
+        let font = Font(RequestFieldController.font)
         return HStack(spacing: 1) {
-            if !text.isEmpty { Text(text).font(.callout).fixedSize() }
-            Rectangle().fill(Color.accentColor).frame(width: 2, height: 16)
-            if text.isEmpty { Text("Type a request…").font(.callout).foregroundStyle(.tertiary).fixedSize() }
+            if !text.isEmpty { Text(text).font(font).foregroundStyle(Mono.primary).fixedSize() }
+            Rectangle().fill(Mono.accent).frame(width: 2, height: 16)
+            if text.isEmpty { Text("Type a request…").font(font).foregroundStyle(.tertiary).fixedSize() }
         }
         .fixedSize()
         .frame(width: BarMorph.statusWidth, alignment: width + 3 > BarMorph.statusWidth ? .trailing : .leading)

@@ -18,6 +18,15 @@ import SkyfallSession
         #expect(!pressed)
     }
 
+    @Test("The AppKit buttons are as wide as their words", arguments: ["Confirm", "Potwierdź", "Zawsze pozwalaj", "始终允许"])
+    func buttonsFitTheirTitle(title: String) {
+        let button = HardwareConfirmNSView()
+        button.title = title
+        let words = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 14.5, weight: .semibold)])
+        #expect(button.intrinsicContentSize.width >= words.width + 32)
+        #expect(button.intrinsicContentSize.height == 36)
+    }
+
     /// Clicks the card on a grid finer than its buttons; every answer given.
     private func answers(to question: String) -> Set<Bool> {
         _ = NSApplication.shared

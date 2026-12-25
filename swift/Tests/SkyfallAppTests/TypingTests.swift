@@ -74,7 +74,7 @@ import Testing
         defer { field.hide() }
         let bar = panels.barPanel.frame
         #expect(bar.contains(field.panel.frame))
-        #expect(field.panel.frame.minX == bar.minX + 73)
+        #expect(field.panel.frame.minX == bar.minX + 128)
         #expect(abs(field.panel.frame.midY - bar.midY) <= 1)
     }
 
@@ -118,7 +118,7 @@ import Testing
         bar.onType = { clicks += 1 }
         let size = NSHostingView(rootView: bar).fittingSize
         let view = EventForwardingHostingView(rootView: FoldingBarView(
-            bar: bar, expanded: true, barSize: size, orbCenter: CGPoint(x: size.width / 2, y: 34)
+            bar: bar, expanded: true, barSize: size, pillCenter: CGPoint(x: size.width / 2, y: 42)
         ))
         let window = OverlayPanel(content: view)
         window.setFrame(NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size), display: true)

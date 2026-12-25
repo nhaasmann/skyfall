@@ -3,57 +3,72 @@ import SwiftUI
 import SkyfallCore
 import SkyfallL10n
 import SkyfallSession
+import SkyfallTheme
 
 // ---------------------------------------------------------------------------
-// The overlay views (mock: GUI.png in the repo root)
+// The overlay views (docs/DESIGN-MONO.md)
 //
 // Every view reads a SessionSnapshot value, so the live app (folding events
-// into a snapshot) and the ImageRenderer snapshot harness (bench/gui/) drive
-// the exact same views. Glass, semantic colors and styles only:
-// green for completed steps, red for stop and errors, accent for the current
-// step, progress and the pointer preview.
+// into a snapshot) and the snapshot harness (bench/gui/) drive the exact same
+// views. White on near-black: what matters is white, the rest gray. Red is for
+// errors and for "may act in every app" only.
 // ---------------------------------------------------------------------------
 
-// MARK: - App Icon
+/// The overlay's type sizes.
+private enum MonoType {
+    static let body = Font.system(size: 15)
+    static let strong = Font.system(size: 14.5, weight: .semibold)
+    static let small = Font.system(size: 13)
+    static let step = Font.system(size: 12.5)
+    /// Small text on something raised needs a little more light.
+    static let detail = Color(white: 0.76)
+}
 
-/// The app icon's mark, live: its sound ribbons follow the mic input level
-/// (SkyfallMarkView). Replaces both the wordmark and the separate waveform
-/// next to the mic.
-struct AppIconView: View {
+// MARK: - Waveform on the bar
+
+/// The waveform as Skyfall's mark on the bar and the folded pill: it follows
+/// the microphone and says what goes on.
+struct BarWaveView: View {
     @Environment(\.l10n) private var l10n
     /// Skyfall may act in every app without asking.
     let actsEverywhere: Bool
     let level: Double
     let muted: Bool
-    var working: Bool = false
-    /// The bar is folded: while Skyfall waits for "Hey Skyfall" the mark
-    /// stands still, in full color.
+    var state: SessionState = .listening
+    /// The person took over: the request stands still.
+    var paused = false
+    /// The bar is folded: while Skyfall waits for "Hey Skyfall" the line
+    /// stands still.
     var folded: Bool = false
     var awaitsPhrase = false
-    var side: CGFloat = BarMorph.markSide
+    var width: CGFloat = BarMorph.waveSize.width
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            SkyfallMarkView(activity: activity, rms: level)
-                .frame(width: side, height: side)
-
-            if actsEverywhere {
-                Circle()
-                    .fill(Color.red)
-                    .frame(width: 7, height: 7)
-                    .overlay { Circle().strokeBorder(.background, lineWidth: 1) }
-                    .offset(x: 2, y: -2)
-                    .accessibilityLabel(l10n.string("icon.allowed", table: .session))
+        WaveformView(activity: activity, rms: level)
+            .frame(width: width, height: BarMorph.waveSize.height)
+            .overlay(alignment: .topTrailing) {
+                if actsEverywhere {
+                    Circle()
+                        .fill(Mono.warning)
+                        .frame(width: 7, height: 7)
+                        .offset(x: folded ? 1 : 3, y: folded ? 1 : 0)
+                }
             }
-        }
-        .accessibilityElement()
-        .accessibilityLabel(accessibilityLabel)
+            .accessibilityElement()
+            .accessibilityLabel(accessibilityLabel)
     }
 
-    private var activity: SkyfallMarkView.Activity {
-        if working { return .working }
+    private var activity: WaveformView.Activity {
+        if paused { return .waiting }
+        switch state {
+        case .stopping: return .stopping
+        case .acting: return .working
+        case .speaking: return .speaking
+        case .listening, .micMuted: break
+        }
         if muted { return .muted }
-        return folded && awaitsPhrase ? .idle : .listening
+        guard awaitsPhrase else { return .listening }
+        return folded ? .idle : .waiting
     }
 
     var accessibilityLabel: String {
@@ -70,7 +85,7 @@ struct AppIconView: View {
 
 // MARK: - Bar
 
-/// The floating bottom bar. Collapses to the orb when idle.
+/// The floating bottom bar. Folds to a pill when idle.
 public struct SkyfallBarView: View {
     @Environment(\.l10n) private var l10n
     public var snapshot: SessionSnapshot
@@ -80,7 +95,7 @@ public struct SkyfallBarView: View {
     public var onResume: () -> Void = {}
     /// Undo the latest live action where the platform allows it.
     public var onUndo: () -> Void = {}
-    /// Double-click on the wordmark or idle orb restores the default HUD spot.
+    /// Double-click on the waveform restores the default HUD spot.
     public var onResetPosition: () -> Void = {}
     /// Toggle microphone mute/unmute.
     public var onToggleMic: () -> Void = {}
@@ -108,13 +123,29 @@ public struct SkyfallBarView: View {
     var idle = IdleBar.open
     /// Skyfall waits for "Hey Skyfall".
     var wakes = false
+    /// Someone is speaking right now (see VoicePresence).
+    var hearsVoice = false
+    /// For measuring: the bar is as wide while someone speaks as before.
+    var staysNarrow = false
+
+    /// The waveform takes more of the bar while someone speaks. Only beside
+    /// the state's own short word: anything longer needs its room.
+    var isWaveWide: Bool {
+        guard !staysNarrow, !typing, snapshot.statusText == nil, snapshot.progress == nil else { return false }
+        switch snapshot.state {
+        case .speaking: return true
+        // Speech that is not for Skyfall does not move anything.
+        case .listening: return hearsVoice && !snapshot.awaitsPhrase
+        case .acting, .stopping, .micMuted: return false
+        }
+    }
 
     /// Something goes on: a request, typing, speech.
     var isBusy: Bool {
         typing || snapshot.isActive() || snapshot.isAttending(wakes: wakes)
     }
 
-    /// The bar has something to show; otherwise it folds to the orb.
+    /// The bar has something to show; otherwise it folds to the pill.
     var isExpanded: Bool {
         if isBusy { return true }
         guard idle == .open else { return false }
@@ -125,26 +156,33 @@ public struct SkyfallBarView: View {
 
     public var body: some View {
         if isExpanded {
-            content(mark: icon(l10n: l10n), l10n: l10n)
+            let width = isWaveWide ? BarMorph.wideWave : BarMorph.waveSize.width
+            content(mark: wave(width: width, l10n: l10n), l10n: l10n)
                 .panelSurface(cornerRadius: BarMorph.cornerRadius)
         } else {
-            SkyfallOrbView(state: snapshot.state)
+            FoldedBarView(state: snapshot.state)
                 .onTapGesture(count: 2, perform: onResetPosition)
                 .help(l10n.string("bar.drag", table: .session))
         }
     }
 
-    /// Identity: app icon orb with mic level waveform inside.
-    func icon(folded: Bool = false, side: CGFloat = BarMorph.markSide, l10n: L10n) -> some View {
-        AppIconView(
+    /// The waveform, and what a click on it does. `area` is what takes the
+    /// click: all of the pill while the bar is folded.
+    func wave(
+        folded: Bool = false, width: CGFloat = BarMorph.waveSize.width, area: CGSize? = nil, l10n: L10n
+    ) -> some View {
+        BarWaveView(
             actsEverywhere: snapshot.policy.actsEverywhere,
             level: snapshot.inputLevel,
             muted: !snapshot.micEnabled,
-            working: snapshot.state == .acting || snapshot.state == .stopping,
+            state: snapshot.state,
+            paused: snapshot.paused,
             folded: folded,
             awaitsPhrase: snapshot.awaitsPhrase,
-            side: side
+            width: width
         )
+        .frame(width: area?.width, height: area?.height)
+        .contentShape(Rectangle())
         // The folded bar opens on the first click; waiting for a second one
         // would make it feel slow.
         .onTapGesture(count: folded ? 1 : 2, perform: folded ? onType : onResetPosition)
@@ -165,109 +203,98 @@ public struct SkyfallBarView: View {
 
     /// Everything on the bar, without its surface.
     func content(mark: some View, l10n: L10n) -> some View {
-        HStack(spacing: BarMorph.spacing) {
-            mark
+        BarRow {
+            HStack(spacing: 0) {
+                mark
+                    .padding(.trailing, BarMorph.spacing)
 
-            Divider().frame(width: 1, height: 30)
-
-            // Status line + thin progress bar (only during an active request).
-            Group {
-                if typing {
-                    Color.clear.frame(width: BarMorph.statusWidth)
-                } else {
-                    CappedWidth(limit: 420) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            statusLine(l10n: l10n)
-                            let isDone = snapshot.response != nil || snapshot.isActionDone
-                            if !isDone, snapshot.progress != nil {
-                                ProgressBarView(progress: snapshot.progress)
-                                    .frame(width: 240, height: 3)
+                // Status line + thin progress bar (only during an active request).
+                Group {
+                    if typing {
+                        Color.clear.frame(minWidth: BarMorph.statusWidth, maxWidth: .infinity)
+                    } else {
+                        // Only an error may make the bar wider than it is.
+                        CappedWidth(ideal: snapshot.statusIsError ? 360 : 190) {
+                            VStack(alignment: .leading, spacing: 7) {
+                                statusLine(l10n: l10n)
+                                let isDone = snapshot.response != nil || snapshot.isActionDone
+                                if !isDone, snapshot.progress != nil {
+                                    ProgressBarView(progress: snapshot.progress)
+                                        .frame(maxWidth: BarMorph.statusWidth)
+                                        .frame(height: 2)
+                                }
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(minWidth: BarMorph.statusWidth, alignment: .leading)
                 }
-            }
-            .frame(minHeight: 32)
-            .contentShape(Rectangle())
-            // The field is only as high as its text; around it, and on what
-            // is said while the microphone is off, a click means typing too.
-            .onTapGesture(perform: onType)
-            .allowsHitTesting(canType)
+                .frame(minHeight: 46)
+                .contentShape(Rectangle())
+                // The field is only as high as its text; around it, and on what
+                // is said while the microphone is off, a click means typing too.
+                .onTapGesture(perform: onType)
+                .allowsHitTesting(canType)
 
-            Spacer(minLength: 4)
-
-            TargetChipView(target: snapshot.target, onReveal: onReveal)
-
-            HStack(spacing: 6) {
-                Button(action: onToggleMic) {
-                    Image(systemName: snapshot.micEnabled ? "mic.fill" : "mic.slash.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(snapshot.micEnabled ? Color.accentColor : Color.secondary)
-                        .frame(width: 28, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.primary.opacity(0.06))
-                        )
-                }
-                .buttonStyle(.plain)
-                .help(l10n.string(snapshot.micEnabled ? "mute" : "unmute", table: .common))
-                .accessibilityLabel(l10n.string(snapshot.micEnabled ? "mute" : "unmute", table: .common))
-            }
-
-            if snapshot.paused {
-                Button(action: onResume) {
-                    Text(l10n.string("resume", table: .common))
-                        .font(.callout.weight(.medium))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(Color.accentColor))
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-                .help(l10n.string("bar.resumeHelp", table: .session))
-                .accessibilityLabel(l10n.string("bar.resumeLabel", table: .session))
-            }
-
-            if let offer = snapshot.undoOffer {
-                let label = SessionDisplay(l10n).undo(offer)
-                Button(action: onUndo) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(offer.shortcut.map { l10n.format("bar.undoShortcut", table: .session, label, $0) } ?? label)
-                            .font(.callout)
+                HStack(spacing: 12) {
+                    if snapshot.paused {
+                        Button(action: onResume) { Text(l10n.string("resume", table: .common)) }
+                            .buttonStyle(MonoButtonStyle(kind: .main))
+                            .help(l10n.string("bar.resumeHelp", table: .session))
+                            .accessibilityLabel(l10n.string("bar.resumeLabel", table: .session))
                     }
-                    .foregroundStyle(Color.accentColor)
+
+                    if let offer = snapshot.undoOffer {
+                        let label = SessionDisplay(l10n).undo(offer)
+                        Button(action: onUndo) {
+                            HStack(spacing: 7) {
+                                Image(systemName: "arrow.uturn.backward")
+                                    .font(.system(size: 12, weight: .medium))
+                                Text(offer.shortcut.map { l10n.format("bar.undoShortcut", table: .session, label, $0) } ?? label)
+                                    .font(MonoType.body)
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(Mono.primary)
+                            .fixedSize()
+                            .frame(minHeight: 36)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(label)
+                        .accessibilityLabel(label)
+                    }
+
+                    TargetChipView(
+                        target: snapshot.target, nameWidth: typing ? 66 : 122, onReveal: onReveal
+                    )
                 }
-                .buttonStyle(.plain)
-                .help(label)
-                .accessibilityLabel(label)
+                .fixedSize()
+                .padding(.horizontal, 16)
+
+                MicButtonView(isOn: snapshot.micEnabled, action: onToggleMic)
             }
+            .padding(.leading, BarMorph.padding)
+            .padding(.trailing, 14)
+            .padding(.vertical, 10)
         }
-        .padding(.horizontal, BarMorph.padding)
-        .padding(.vertical, 12)
-        .fixedSize()
     }
 
-    @ViewBuilder
     private func statusLine(l10n: L10n) -> some View {
         let statusWords = statusWords(l10n: l10n)
-        HStack(spacing: 7) {
-            if snapshot.state == .acting || snapshot.state == .stopping {
-                SpinnerView()
-            }
-            Text(statusWords)
-                .font(.callout)
-                .foregroundStyle(snapshot.statusIsError ? Color.red : .primary)
-                // Errors can contain recovery instructions. Keep them readable
-                // even when the microphone disables hit testing and tooltips.
-                .lineLimit(snapshot.statusIsError ? nil : 3)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .accessibilityElement()
-        .accessibilityLabel(statusWords)
-        .help(statusWords)
+        return Text(statusWords)
+            .font(MonoType.body)
+            .foregroundStyle(statusColor)
+            // Errors can contain recovery instructions. Keep them readable
+            // even when the microphone disables hit testing and tooltips.
+            .lineLimit(snapshot.statusIsError ? nil : 3)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement()
+            .accessibilityLabel(statusWords)
+            .help(statusWords)
+    }
+
+    private var statusColor: Color {
+        if snapshot.statusIsError { return Mono.warning }
+        return snapshot.statusText == nil && shownState == .micMuted ? Mono.secondary : Mono.primary
     }
 
     private func statusWords(l10n: L10n) -> String {
@@ -286,15 +313,29 @@ public struct SkyfallBarView: View {
     }
 }
 
-/// One view, as wide as it wants up to a limit and as high as it is at that
-/// width. A frame with a `maxWidth` in a `fixedSize` bar takes the height of
-/// the text on one line, and wrapped lines are cut off.
+/// The bar: as wide as in the design, and wider only for what does not fit.
+private struct BarRow: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let row = subviews.first else { return .zero }
+        let width = max(BarMorph.barWidth, row.sizeThatFits(.unspecified).width)
+        return CGSize(width: width, height: row.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// One view that asks for no more than `ideal`, takes what it is given, and is
+/// as high as it is at that width. A frame with a `maxWidth` takes the height
+/// of the text on one line, and wrapped lines are cut off.
 private struct CappedWidth: Layout {
-    var limit: CGFloat
+    var ideal: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = min(proposal.width ?? limit, limit)
-        return subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
+        guard let view = subviews.first else { return .zero }
+        let width = proposal.width ?? min(ideal, view.sizeThatFits(.unspecified).width)
+        return view.sizeThatFits(ProposedViewSize(width: width, height: nil))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -302,9 +343,87 @@ private struct CappedWidth: Layout {
     }
 }
 
-/// The live bar: folds to the orb and unfolds from it. The mark is one view
-/// throughout, so it slides between its two places while the surface grows
-/// out of the orb around it.
+private struct MicButtonView: View {
+    @Environment(\.l10n) private var l10n
+    var isOn: Bool
+    var action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let label = l10n.string(isOn ? "mute" : "unmute", table: .common)
+        Button(action: action) {
+            Image(systemName: isOn ? "mic" : "mic.slash")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(isOn ? Mono.primary : Mono.secondary)
+                .frame(width: 35, height: 35)
+                .background(Circle().fill(hovering ? Mono.track : Mono.raised))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+/// The overlay's text buttons; each is as wide as its words.
+private struct MonoButtonStyle: ButtonStyle {
+    enum Kind {
+        case main, secondary, raised, quiet
+    }
+
+    var kind: Kind
+
+    func makeBody(configuration: Configuration) -> some View { Face(kind: kind, configuration: configuration) }
+
+    private struct Face: View {
+        var kind: Kind
+        var configuration: ButtonStyleConfiguration
+        @State private var hovering = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: Mono.controlRadius, style: .continuous)
+            configuration.label
+                .font(kind == .quiet ? MonoType.body : MonoType.strong)
+                .foregroundStyle(ink)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, kind == .quiet ? 4 : MonoControl.sidePadding)
+                .frame(height: MonoControl.height)
+                .background(shape.fill(fill))
+                .opacity(configuration.isPressed ? 0.75 : 1)
+                .contentShape(shape)
+                .onHover { hovering = $0 }
+        }
+
+        private var ink: Color {
+            switch kind {
+            case .main: Mono.onAccent
+            case .secondary, .raised: Mono.primary
+            case .quiet: hovering ? Mono.primary : MonoType.detail
+            }
+        }
+
+        private var fill: Color {
+            switch kind {
+            case .main: Mono.accent.opacity(hovering ? 0.9 : 1)
+            case .secondary: hovering ? Color(white: 0.35) : Mono.control
+            case .raised: hovering ? Mono.track : Mono.raised
+            case .quiet: .clear
+            }
+        }
+    }
+}
+
+/// Every button with a surface, in SwiftUI or AppKit.
+private enum MonoControl {
+    static let height: CGFloat = 36
+    static let sidePadding: CGFloat = 16
+}
+
+/// The live bar: folds to the pill and unfolds from it. The waveform is one
+/// view throughout, so it slides and grows between its places while the surface
+/// grows out of the pill around it.
 struct FoldingBarView: View {
     static func animation(expanded: Bool, reduceMotion: Bool) -> Animation? {
         // No bounce: the surface would leave the panel and be cut off.
@@ -315,13 +434,17 @@ struct FoldingBarView: View {
     var expanded: Bool
     /// The unfolded bar's size; the view fills it until it is folded.
     var barSize: CGSize
-    /// Where the orb rests, in this view.
-    var orbCenter: CGPoint
+    /// Where the pill rests, in this view.
+    var pillCenter: CGPoint
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        BarMorph(progress: expanded ? 1 : 0, bar: bar, expanded: expanded, barSize: barSize, orbCenter: orbCenter)
-            .animation(Self.animation(expanded: expanded, reduceMotion: reduceMotion), value: expanded)
+        BarMorph(
+            progress: expanded ? 1 : 0, widening: bar.isWaveWide ? 1 : 0,
+            bar: bar, expanded: expanded, barSize: barSize, pillCenter: pillCenter
+        )
+        .animation(Self.animation(expanded: expanded, reduceMotion: reduceMotion), value: expanded)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: bar.isWaveWide)
     }
 }
 
@@ -329,18 +452,18 @@ struct FoldingBarView: View {
 struct FoldingBarShadow: View {
     var expanded: Bool
     var barSize: CGSize
-    var orbCenter: CGPoint
+    var pillCenter: CGPoint
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Morph(progress: expanded ? 1 : 0, barSize: barSize, orbCenter: orbCenter)
+        Morph(progress: expanded ? 1 : 0, barSize: barSize, pillCenter: pillCenter)
             .animation(FoldingBarView.animation(expanded: expanded, reduceMotion: reduceMotion), value: expanded)
     }
 
     struct Morph: View, Animatable {
         nonisolated var progress: Double
         var barSize: CGSize
-        var orbCenter: CGPoint
+        var pillCenter: CGPoint
 
         nonisolated var animatableData: Double {
             get { progress }
@@ -349,10 +472,8 @@ struct FoldingBarShadow: View {
 
         var body: some View {
             let amount = min(1, max(0, progress))
-            // The orb is drawn a little inside its frame.
-            let inset = BarMorph.orbSide * 0.05 * (1 - amount)
-            let rect = BarMorph.surface(amount, barSize: barSize, orbCenter: orbCenter).insetBy(dx: inset, dy: inset)
-            PanelShadow(cornerRadius: BarMorph.cornerRadius - inset)
+            let rect = BarMorph.surface(amount, barSize: barSize, pillCenter: pillCenter)
+            PanelShadow(cornerRadius: BarMorph.cornerRadius)
                 .frame(width: rect.width, height: rect.height)
                 .offset(x: rect.minX, y: rect.minY)
                 .frame(width: barSize.width, height: barSize.height, alignment: .topLeading)
@@ -362,28 +483,38 @@ struct FoldingBarShadow: View {
     }
 }
 
-/// One moment between the orb (progress 0) and the bar (progress 1).
+/// One moment between the pill (progress 0) and the bar (progress 1), and
+/// between the narrow waveform (widening 0) and the wide one (widening 1).
 struct BarMorph: View, Animatable {
     @Environment(\.l10n) private var l10n
-    static let orbSide: CGFloat = 44
-    static let markSide: CGFloat = 30
-    static let padding: CGFloat = 16
-    static let spacing: CGFloat = 14
-    static let statusWidth: CGFloat = 250
-    /// Where the status line starts: after the mark and the one-point divider.
-    static let statusX = padding + markSide + spacing + 1 + spacing
-    /// Half the orb, so the same corners make the orb's circle.
-    static let cornerRadius: CGFloat = 22
+    nonisolated static let barWidth: CGFloat = 600
+    static let pillSize = CGSize(width: 83, height: 48)
+    /// The waveform on the bar, while someone speaks, and on the pill.
+    static let waveSize = CGSize(width: 92, height: 34)
+    static let wideWave: CGFloat = 205
+    static let pillWave: CGFloat = 58
+    static let padding: CGFloat = 20
+    static let spacing: CGFloat = 18
+    /// The typed request, and the progress line.
+    static let statusWidth: CGFloat = 240
+    /// Where the status line starts, beside the narrow waveform.
+    static let statusX = padding + waveSize.width + spacing
+    /// Half the pill's height, so the same corners make its round ends.
+    static let cornerRadius = Mono.panelRadius
 
     nonisolated var progress: Double
+    nonisolated var widening: Double = 0
     var bar: SkyfallBarView
     var expanded: Bool
     var barSize: CGSize
-    var orbCenter: CGPoint
+    var pillCenter: CGPoint
 
-    nonisolated var animatableData: Double {
-        get { progress }
-        set { progress = newValue }
+    nonisolated var animatableData: AnimatablePair<Double, Double> {
+        get { AnimatablePair(progress, widening) }
+        set {
+            progress = newValue.first
+            widening = newValue.second
+        }
     }
 
     private var amount: CGFloat { min(1, max(0, progress)) }
@@ -392,41 +523,49 @@ struct BarMorph: View, Animatable {
         folded + (unfolded - folded) * amount
     }
 
-    var surface: CGRect { Self.surface(amount, barSize: barSize, orbCenter: orbCenter) }
+    var surface: CGRect { Self.surface(amount, barSize: barSize, pillCenter: pillCenter) }
 
-    static func surface(_ amount: CGFloat, barSize: CGSize, orbCenter: CGPoint) -> CGRect {
+    static func surface(_ amount: CGFloat, barSize: CGSize, pillCenter: CGPoint) -> CGRect {
         func between(_ folded: CGFloat, _ unfolded: CGFloat) -> CGFloat {
             folded + (unfolded - folded) * amount
         }
-        let minX = between(orbCenter.x - orbSide / 2, 0)
-        let maxX = between(orbCenter.x + orbSide / 2, barSize.width)
-        let minY = between(orbCenter.y - orbSide / 2, 0)
-        let maxY = between(orbCenter.y + orbSide / 2, barSize.height)
+        let minX = between(pillCenter.x - pillSize.width / 2, 0)
+        let maxX = between(pillCenter.x + pillSize.width / 2, barSize.width)
+        let minY = between(pillCenter.y - pillSize.height / 2, 0)
+        let maxY = between(pillCenter.y + pillSize.height / 2, barSize.height)
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
-    var markCenter: CGPoint {
+    /// The waveform's width on the unfolded bar.
+    private var unfoldedWave: CGFloat {
+        Self.waveSize.width + (Self.wideWave - Self.waveSize.width) * min(1, max(0, widening))
+    }
+
+    var waveWidth: CGFloat { between(Self.pillWave, unfoldedWave) }
+
+    var waveCenter: CGPoint {
         CGPoint(
-            x: between(orbCenter.x, Self.padding + Self.markSide / 2),
-            y: between(orbCenter.y, barSize.height / 2)
+            x: between(pillCenter.x, Self.padding + unfoldedWave / 2),
+            y: between(pillCenter.y, barSize.height / 2)
         )
     }
 
     var body: some View {
         let surface = surface
         ZStack(alignment: .topLeading) {
-            if amount > 0.001 {
-                Color.clear
-                    .frame(width: surface.width, height: surface.height)
-                    .panelSurface(cornerRadius: Self.cornerRadius)
-                    .offset(x: surface.minX, y: surface.minY)
+            Color.clear
+                .frame(width: surface.width, height: surface.height)
+                .panelSurface(cornerRadius: Self.cornerRadius)
+                .offset(x: surface.minX, y: surface.minY)
 
-                bar.content(mark: Color.clear.frame(width: Self.markSide, height: Self.markSide), l10n: l10n)
+            if amount > 0.001 {
+                bar.content(mark: Color.clear.frame(width: unfoldedWave, height: Self.waveSize.height), l10n: l10n)
                     .frame(width: barSize.width, height: barSize.height)
-                    // Along with the mark, which would slide over the text.
+                    // Along with the end of the waveform, which would slide
+                    // over the text.
                     .offset(
-                        x: markCenter.x - Self.padding - Self.markSide / 2,
-                        y: markCenter.y - barSize.height / 2
+                        x: waveCenter.x + waveWidth / 2 - Self.padding - unfoldedWave,
+                        y: waveCenter.y - barSize.height / 2
                     )
                     .mask(alignment: .topLeading) {
                         RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
@@ -438,30 +577,26 @@ struct BarMorph: View, Animatable {
                     .allowsHitTesting(expanded)
                     .accessibilityHidden(!expanded)
             }
-            bar.icon(folded: !expanded, side: between(Self.orbSide, Self.markSide), l10n: l10n)
-                .position(markCenter)
+            bar.wave(
+                folded: !expanded, width: waveWidth,
+                area: CGSize(
+                    width: between(Self.pillSize.width, unfoldedWave),
+                    height: between(Self.pillSize.height, Self.waveSize.height)
+                ),
+                l10n: l10n
+            )
+            .position(waveCenter)
         }
         .frame(width: barSize.width, height: barSize.height, alignment: .topLeading)
-        // Everything here follows `progress`. A panel that changes size in the
-        // same update moves the coordinates, and that must not animate.
+        // Everything here follows `progress` and `widening`. A panel that
+        // changes size in the same update moves the coordinates, and that must
+        // not animate.
         .transaction { $0.animation = nil }
     }
 }
 
-/// The working spinner: a blue arc with a gap (an indeterminate
-/// `ProgressView` has no static frame, so the arc is drawn).
-struct SpinnerView: View {
-    var body: some View {
-        Circle()
-            .trim(from: 0.0, to: 0.72)
-            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            .frame(width: 14, height: 14)
-            .accessibilityHidden(true)
-    }
-}
-
-/// The idle orb: the bar collapsed to the sparkle.
-public struct SkyfallOrbView: View {
+/// The folded bar, still.
+public struct FoldedBarView: View {
     @Environment(\.l10n) private var l10n
     public var state: SessionState
 
@@ -470,14 +605,14 @@ public struct SkyfallOrbView: View {
     }
 
     public var body: some View {
-        // The app icon's mark, still: it is its own dark orb, so it needs
-        // no panel fill behind it.
-        SkyfallMarkView(activity: .idle)
-            .frame(width: 44, height: 44)
-            .contentShape(Circle())
-        .accessibilityElement()
-        .accessibilityLabel(l10n.string("appName", table: .common))
-        .accessibilityValue(l10n.string(state == .listening ? "orb.listening" : "orb.idle", table: .session))
+        WaveformView(activity: .idle)
+            .frame(width: BarMorph.pillWave, height: BarMorph.waveSize.height)
+            .frame(width: BarMorph.pillSize.width, height: BarMorph.pillSize.height)
+            .panelSurface(cornerRadius: BarMorph.cornerRadius)
+            .contentShape(Capsule())
+            .accessibilityElement()
+            .accessibilityLabel(l10n.string("appName", table: .common))
+            .accessibilityValue(l10n.string(state == .listening ? "orb.listening" : "orb.idle", table: .session))
     }
 }
 
@@ -489,10 +624,10 @@ private struct CloseButtonView: View {
     var body: some View {
         Button(action: onClose) {
             Image(systemName: "xmark")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(hovering ? .primary : .secondary)
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(Color.primary.opacity(hovering ? 0.14 : 0.07)))
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Mono.primary)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(hovering ? Mono.track : Mono.raised))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -505,33 +640,17 @@ private struct CloseButtonView: View {
 private struct StopButtonView: View {
     @Environment(\.l10n) private var l10n
     var onStop: () -> Void
-    @State private var hovering = false
 
     var body: some View {
-        Button(action: onStop) {
-            HStack(spacing: 4) {
-                Image(systemName: "stop.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                Text(l10n.string("stop", table: .common))
-                    .font(.callout.weight(.medium))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.red.opacity(hovering ? 0.88 : 1.0))
-            )
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help(l10n.string("stop.help", table: .session))
-        .accessibilityLabel(l10n.string("stop.label", table: .session))
-        .accessibilityHint(l10n.string("stop.hint", table: .session))
+        Button(action: onStop) { Text(l10n.string("stop", table: .common)) }
+            .buttonStyle(MonoButtonStyle(kind: .raised))
+            .help(l10n.string("stop.help", table: .session))
+            .accessibilityLabel(l10n.string("stop.label", table: .session))
+            .accessibilityHint(l10n.string("stop.hint", table: .session))
     }
 }
 
-// MARK: - Progress, waveform, target chip
+// MARK: - Progress, target chip
 
 struct ProgressBarView: View {
     @Environment(\.l10n) private var l10n
@@ -539,87 +658,85 @@ struct ProgressBarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(.quaternary)
-                Capsule()
-                    .fill(Color.accentColor)
-                    .frame(width: geo.size.width * max(0, min(1, progress ?? 0)))
-            }
-        }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: progress ?? 0)
-        .accessibilityElement()
-        .accessibilityLabel(l10n.string("progress.label", table: .session))
-        .accessibilityValue(
-            progress.map { l10n.format("progress.value", table: .session, Int64($0 * 100)) }
-                ?? l10n.string("progress.indeterminate", table: .session)
-        )
+        ProgressLine(filled: progress ?? 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: progress ?? 0)
+            .accessibilityElement()
+            .accessibilityLabel(l10n.string("progress.label", table: .session))
+            .accessibilityValue(
+                progress.map { l10n.format("progress.value", table: .session, Int64($0 * 100)) }
+                    ?? l10n.string("progress.indeterminate", table: .session)
+            )
     }
 }
 
-/// Target chip: window thumbnail (when ScreenCaptureKit delivered one), the
-/// app icon, the app name and the focused window's location, and the ↗ arrow
-/// that brings that app forward (the only focus change Skyfall makes).
+/// A thin line, white as far as it has come. Also the top of a step.
+private struct ProgressLine: View {
+    var filled: Double
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Contrast.enabled ? Mono.secondary.opacity(0.6) : Mono.track)
+                Capsule()
+                    .fill(Mono.accent)
+                    .frame(width: geo.size.width * max(0, min(1, filled)))
+            }
+        }
+        .frame(height: 2)
+    }
+}
+
+/// Target chip: the focused window's location or the app's name, and the ↗
+/// arrow that brings that app forward (the only focus change Skyfall makes).
 struct TargetChipView: View {
     @Environment(\.l10n) private var l10n
     var target: TargetInfo?
+    /// A longer name is cut off, so that the bar keeps its width.
+    var nameWidth: CGFloat = 122
     var onReveal: () -> Void
+    @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 9) {
-            if let thumbnail = target?.windowThumbnail {
-                Image(nsImage: thumbnail)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: 46, height: 30)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(.separator, lineWidth: Contrast.separatorLineWidth)
-                    }
-                    .accessibilityHidden(true)
-            }
-            HStack(spacing: 7) {
-                if let icon = target?.icon {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .frame(width: 22, height: 22)
-                        .accessibilityHidden(true)
-                }
-                let title = target?.location ?? target?.appName ?? l10n.string("target.placeholder", table: .session)
-                Text(title)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 200, alignment: .leading)
-                    .help(title)
-            }
+        HStack(spacing: 0) {
+            Image(systemName: "macwindow")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Mono.secondary)
+                .accessibilityHidden(true)
+                .padding(.trailing, 10)
+            let title = target?.location ?? target?.appName ?? l10n.string("target.placeholder", table: .session)
+            Text(title)
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(Mono.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: nameWidth, alignment: .leading)
+                .help(title)
             Button(action: onReveal) {
-                Image(systemName: "arrow.up.forward")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 11))
+                    .foregroundStyle(hovering ? Mono.primary : Mono.secondary)
+                    .frame(width: 20, height: 24)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .padding(.leading, 5)
             .accessibilityLabel(l10n.format(
                 "target.reveal", table: .session, target?.appName ?? l10n.string("target.name", table: .session)
             ))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
+        .padding(.leading, 15)
+        .padding(.trailing, 10)
+        .frame(height: 36)
+        .background(RoundedRectangle(cornerRadius: Mono.controlRadius, style: .continuous).fill(Mono.raised))
         .accessibilityElement(children: .contain)
     }
 }
 
 // MARK: - Card
 
-/// The request card: the quote, the step tracker, and the footer (undo, stop,
-/// local-model badge). Anchored above the bar with an arrow pointing at it.
+/// The request card above the bar: the quote, what the request says or asks,
+/// its steps, and the footer (undo, time, local model, stop).
 public struct SkyfallCardView: View {
     @Environment(\.l10n) private var l10n
     public var snapshot: SessionSnapshot
@@ -651,7 +768,7 @@ public struct SkyfallCardView: View {
     }
 
     public static let width: CGFloat = 600
-    private static let spacing: CGFloat = 13
+    private static let spacing: CGFloat = 20
 
     private var liveHeight: CGFloat?
 
@@ -673,11 +790,6 @@ public struct SkyfallCardView: View {
             }
             .modifier(CardPadding())
             .panelSurface(cornerRadius: CardShape.cornerRadius)
-            .overlay(alignment: .bottom) {
-                // The arrow pointing down at the bar.
-                CardArrow()
-                    .offset(y: 5.5)
-            }
         }
     }
 
@@ -694,9 +806,9 @@ public struct SkyfallCardView: View {
     private struct CardPadding: ViewModifier {
         func body(content: Content) -> some View {
             content
-                .padding(.horizontal, 18)
-                .padding(.top, 16)
-                .padding(.bottom, 12)
+                .padding(.horizontal, 24)
+                .padding(.top, 22)
+                .padding(.bottom, 16)
                 .frame(width: SkyfallCardView.width)
         }
     }
@@ -725,21 +837,20 @@ public struct SkyfallCardView: View {
 
     private var main: some View {
         CardMain(parts: parts, spacing: Self.spacing) {
-            // The request as a quote: the mic in a tinted tile, the text in
-            // quotation marks, semibold and larger than body (mock).
-            HStack(alignment: .top, spacing: 10) {
-                HStack(alignment: .center, spacing: 10) {
-                    MicTileView(symbol: snapshot.requestedBy == nil ? "mic.fill" : "terminal.fill")
-                    VStack(alignment: .leading, spacing: 1) {
-                        if let agent = snapshot.requestedBy {
-                            Text(l10n.format("card.askedBy", table: .session, agent))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Text(l10n.format("card.quote", table: .session, snapshot.request?.text ?? ""))
-                            .font(.title3.weight(.semibold))
-                            .fixedSize(horizontal: false, vertical: true)
+            // The request as a quote, and who asked if it was an agent.
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 3) {
+                    if let agent = snapshot.requestedBy {
+                        Text(l10n.format("card.askedBy", table: .session, agent))
+                            .font(MonoType.small)
+                            .foregroundStyle(Mono.secondary)
                     }
+                    Text(l10n.format("card.quote", table: .session, snapshot.request?.text ?? ""))
+                        .font(.system(size: 20))
+                        .foregroundStyle(Mono.primary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(minHeight: 32)
                 .accessibilityElement()
                 .accessibilityLabel(
                     snapshot.requestedBy.map { l10n.format("card.requestBy", table: .session, $0) }
@@ -810,59 +921,65 @@ public struct SkyfallCardView: View {
         )
     }
 
+    /// Undo (live actions where the platform allows it), how long the request
+    /// has taken, where the model runs, and Stop.
     private var footer: some View {
-        VStack(alignment: .leading, spacing: Self.spacing) {
-            Divider()
-
-            // Footer: undo (live actions where the platform allows it) +
-            // the local-model badge.
-            HStack {
-                Button(action: undo) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(undoTitle)
-                            .font(.callout)
-                    }
-                    .foregroundStyle(Color.accentColor)
+        HStack(spacing: 0) {
+            Button(action: undo) {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 12, weight: .medium))
+                    Text(undoTitle)
+                        .font(MonoType.body)
+                        .lineLimit(1)
                 }
-                // A custom style draws the label as-is: `.disabled(true)`
-                // still blocks clicks, keeps the help text and the AX state,
-                // but the accent does not dim (mock).
-                .buttonStyle(UndoLinkButtonStyle())
-                .disabled(snapshot.undoOffer == nil)
-                .help(undoHelp)
-                .accessibilityLabel(l10n.string("card.undo", table: .session))
-                .accessibilityValue(
-                    snapshot.undoOffer.map(SessionDisplay(l10n).undo)
-                        ?? l10n.string("card.undoDisabled", table: .session)
-                )
+                .foregroundStyle(snapshot.undoOffer == nil ? Mono.secondary : Mono.primary)
+                .frame(minHeight: MonoControl.height)
+                .contentShape(Rectangle())
+            }
+            // A custom style draws the label as-is: `.disabled(true)`
+            // still blocks clicks, keeps the help text and the AX state,
+            // but the text does not dim further.
+            .buttonStyle(UndoLinkButtonStyle())
+            .disabled(snapshot.undoOffer == nil)
+            .help(undoHelp)
+            .accessibilityLabel(l10n.string("card.undo", table: .session))
+            .accessibilityValue(
+                snapshot.undoOffer.map(SessionDisplay(l10n).undo)
+                    ?? l10n.string("card.undoDisabled", table: .session)
+            )
+            // Its name says what will be undone: the rest gives way first.
+            .layoutPriority(1)
 
-                // Action time: the request's elapsed time in the action
-                // view's footer, labeled so a finished action's frozen value
-                // reads as its duration. The card only shows while the
-                // request is on screen, so the timer leaves with the card.
-                if let elapsed = snapshot.elapsedSeconds() {
-                    HStack(spacing: 4) {
-                        Text(l10n.string("card.time", table: .session))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(SkyfallBarView.timerString(elapsed, l10n: l10n))
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.primary)
-                    }
-                    .accessibilityLabel(l10n.format("card.duration", table: .session, Int64(elapsed)))
+            // Action time: the request's elapsed time in the action
+            // view's footer, labeled so a finished action's frozen value
+            // reads as its duration. The card only shows while the
+            // request is on screen, so the timer leaves with the card.
+            if let elapsed = snapshot.elapsedSeconds() {
+                let time = SkyfallBarView.timerString(elapsed, l10n: l10n)
+                ViewThatFits(in: .horizontal) {
+                    Text(verbatim: l10n.string("card.time", table: .session) + " " + time)
+                    Text(verbatim: time)
                 }
+                .font(MonoType.small.monospacedDigit())
+                .foregroundStyle(Mono.secondary)
+                .lineLimit(1)
+                .padding(.leading, 17)
+                .accessibilityElement()
+                .accessibilityLabel(l10n.format("card.duration", table: .session, Int64(elapsed)))
+            }
 
-                Spacer()
+            Spacer(minLength: 12)
 
-                if snapshot.state == .acting || snapshot.state == .stopping || snapshot.paused {
-                    StopButtonView(onStop: onStop)
-                }
+            LocalModelBadgeView()
+                .fixedSize()
 
-                LocalModelBadgeView()
+            if snapshot.state == .acting || snapshot.state == .stopping || snapshot.paused {
+                StopButtonView(onStop: onStop)
+                    .padding(.leading, 16)
             }
         }
+        .frame(minHeight: MonoControl.height)
         .cardPart(3)
     }
 }
@@ -889,48 +1006,6 @@ private struct UndoLinkButtonStyle: ButtonStyle {
     }
 }
 
-/// The mic in the card's request row: a small rounded square with a light
-/// accent-tinted background (mock).
-private struct MicTileView: View {
-    var symbol = "mic.fill"
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Color.accentColor)
-            .frame(width: 32, height: 32)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.14))
-            )
-            .accessibilityHidden(true)
-    }
-}
-
-private struct CardArrow: View {
-    @Environment(\.skyfallSnapshotSurface) private var snapshotSurface
-
-    var body: some View {
-        // The live panel ends at the card's edge, which would leave a sliver.
-        if snapshotSurface { arrow }
-    }
-
-    private var arrow: some View {
-        CardArrowShape()
-            .frame(width: 14, height: 7)
-            .background(PanelFill().clipShape(CardArrowShape()))
-            .overlay {
-                Path { path in
-                    path.move(to: CGPoint(x: 0, y: 0))
-                    path.addLine(to: CGPoint(x: 7, y: 7))
-                    path.addLine(to: CGPoint(x: 14, y: 0))
-                }
-                .stroke(.separator, lineWidth: 0.5)
-            }
-            .accessibilityHidden(true)
-    }
-}
-
 /// The proposed action's body inside the card: the answer reply, the decline
 /// reason, or the clarification question, with Yes/No when those answer it. Point-borne kinds show
 /// nothing here (the pointer overlay carries them).
@@ -945,33 +1020,21 @@ struct ActionBodyView: View {
             ActionBodyRow(icon: "text.bubble", text: action?.text ?? "")
         case .some(.decline):
             ActionBodyRow(icon: "hand.raised", text: SessionDisplay(l10n).reason(action?.text ?? ""))
-        case .some(.ask) where !isYesNoQuestion(action?.question ?? ""):
-            ActionBodyRow(icon: "questionmark.circle", text: SessionDisplay(l10n).question(action?.question ?? ""))
         case .some(.ask):
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "questionmark.circle")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                Text(SessionDisplay(l10n).question(action?.question ?? ""))
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer()
+            let question = action?.question ?? ""
+            StripView(
+                symbol: "questionmark.circle", title: SessionDisplay(l10n).question(question),
+                hasButtons: isYesNoQuestion(question)
+            ) {
+                EmptyView()
+            } buttons: {
+                Spacer(minLength: 0)
                 Button(l10n.string("no", table: .common)) { answer(false) }
-                    .buttonStyle(.plain)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .buttonStyle(MonoButtonStyle(kind: .secondary))
                     .accessibilityLabel(l10n.string("answer.no", table: .session))
-                Button { answer(true) } label: {
-                    Text(l10n.string("yes", table: .common))
-                        .font(.callout.weight(.medium))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(Color.accentColor))
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(l10n.string("answer.yes", table: .session))
+                Button(l10n.string("yes", table: .common)) { answer(true) }
+                    .buttonStyle(MonoButtonStyle(kind: .main))
+                    .accessibilityLabel(l10n.string("answer.yes", table: .session))
             }
         default:
             EmptyView()
@@ -986,16 +1049,55 @@ private struct ActionBodyRow: View {
     var isError = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isError ? Color.red : .secondary)
+                .font(.system(size: 14))
+                .foregroundStyle(isError ? Mono.warning : Mono.secondary)
+                .frame(width: 16)
                 .accessibilityHidden(true)
             Text(text)
-                .font(.callout)
-                .foregroundStyle(isError ? Color.red : .primary)
+                .font(MonoType.body)
+                .foregroundStyle(isError ? Mono.warning : Mono.primary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(minHeight: 20)
+    }
+}
+
+/// What waits for an answer: a symbol, what it is about, and the buttons in a
+/// row of their own, so long words never squeeze them.
+private struct StripView<Details: View, Buttons: View>: View {
+    var symbol: String
+    var title: String
+    var hasButtons = true
+    @ViewBuilder var details: Details
+    @ViewBuilder var buttons: Buttons
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Mono.primary)
+                    .frame(width: 16)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(MonoType.strong)
+                        .foregroundStyle(Mono.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    details
+                        .font(MonoType.small)
+                        .foregroundStyle(MonoType.detail)
+                }
+                Spacer(minLength: 0)
+            }
+            if hasButtons { HStack(spacing: 8) { buttons } }
+        }
+        .padding(.top, 17)
+        .padding([.horizontal, .bottom], 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Mono.stripRadius, style: .continuous).fill(Mono.raised))
     }
 }
 
@@ -1025,39 +1127,22 @@ struct ConfirmStripView: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "lock.fill")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(confirmTitle)
-                    .font(.callout)
-                if let doubt = details?.doubt {
-                    Text(SessionDisplay(l10n).reason(doubt))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        StripView(symbol: "lock", title: confirmTitle) {
+            if let doubt = details?.doubt {
+                Text(SessionDisplay(l10n).reason(doubt))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+        } buttons: {
+            Spacer(minLength: 0)
             Button(l10n.string("cancel", table: .common), action: cancel)
-                .buttonStyle(.plain)
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .buttonStyle(MonoButtonStyle(kind: .quiet))
                 .accessibilityLabel(l10n.string("confirm.cancel", table: .session))
+                .padding(.trailing, 8)
             HardwareConfirmControl(
                 title: l10n.string("confirm", table: .common),
                 label: l10n.string("confirm.button", table: .session), action: confirm
             )
-            .frame(width: 78, height: 24)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
     }
 }
 
@@ -1072,55 +1157,32 @@ struct PermissionStripView: View {
     var answer: (PermissionAnswer) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: "cursorarrow.click")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(SessionDisplay(l10n).permission(app))
-                        .font(.callout.weight(.semibold))
-                    if let details {
-                        Text(SessionDisplay(l10n).next(details))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Text(l10n.string(byAgent ? "permission.agent" : "permission.personal", table: .session))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+        StripView(symbol: "cursorarrow", title: SessionDisplay(l10n).permission(app)) {
+            if let details {
+                Text(SessionDisplay(l10n).next(details))
+                    .lineLimit(1)
             }
-            HStack(spacing: 8) {
-                Button(l10n.string("permission.show", table: .session)) { answer(.showOnly) }
-                    .buttonStyle(.plain)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if app.bundleId != nil, !byAgent {
-                    HardwareConfirmControl(
-                        title: l10n.string("permission.always", table: .session),
-                        label: l10n.format("permission.alwaysIn", table: .session, app.name),
-                        prominent: false, action: { answer(.always) }
-                    )
-                    .frame(width: 106, height: 24)
-                }
+            Text(l10n.string(byAgent ? "permission.agent" : "permission.personal", table: .session))
+                .fixedSize(horizontal: false, vertical: true)
+        } buttons: {
+            Button(l10n.string("permission.show", table: .session)) { answer(.showOnly) }
+                .buttonStyle(MonoButtonStyle(kind: .quiet))
+            Spacer(minLength: 0)
+            if app.bundleId != nil, !byAgent {
                 HardwareConfirmControl(
-                    title: byAgent ? l10n.string("allow", table: .common) : l10n.string("permission.once", table: .session),
-                    label: l10n.format(
-                        byAgent ? "permission.agentIn" : "permission.onceIn", table: .session, app.name
-                    ),
-                    action: { answer(.once) }
+                    title: l10n.string("permission.always", table: .session),
+                    label: l10n.format("permission.alwaysIn", table: .session, app.name),
+                    prominent: false, action: { answer(.always) }
                 )
-                .frame(width: 94, height: 24)
             }
+            HardwareConfirmControl(
+                title: byAgent ? l10n.string("allow", table: .common) : l10n.string("permission.once", table: .session),
+                label: l10n.format(
+                    byAgent ? "permission.agentIn" : "permission.onceIn", table: .session, app.name
+                ),
+                action: { answer(.once) }
+            )
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
         .accessibilityElement(children: .contain)
     }
 }
@@ -1143,6 +1205,11 @@ private struct HardwareConfirmControl: NSViewRepresentable {
 
     func updateNSView(_ nsView: HardwareConfirmNSView, context: Context) {
         update(nsView)
+    }
+
+    /// As wide as its words in any language.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: HardwareConfirmNSView, context: Context) -> CGSize? {
+        nsView.intrinsicContentSize
     }
 
     private func update(_ view: HardwareConfirmNSView) {
@@ -1186,18 +1253,24 @@ final class HardwareConfirmNSView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    private var attributedTitle: NSAttributedString {
+        NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 14.5, weight: .semibold),
+            .foregroundColor: prominent ? Mono.nsOnAccent : Mono.nsPrimary,
+        ])
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: ceil(attributedTitle.size().width) + 2 * MonoControl.sidePadding, height: MonoControl.height)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 12, yRadius: 12)
-        (prominent ? NSColor.controlAccentColor : NSColor.labelColor.withAlphaComponent(0.1)).setFill()
-        path.fill()
-        let text = title as NSString
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: prominent ? NSColor.white : NSColor.labelColor,
-        ]
-        let size = text.size(withAttributes: attrs)
-        let origin = NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2)
-        text.draw(at: origin, withAttributes: attrs)
+        let shape = RoundedRectangle(cornerRadius: Mono.controlRadius, style: .continuous)
+        (prominent ? Mono.nsAccent : Mono.nsControl).setFill()
+        NSBezierPath(cgPath: shape.path(in: bounds).cgPath).fill()
+        let text = attributedTitle
+        let size = text.size()
+        text.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -1225,71 +1298,20 @@ final class HardwareConfirmNSView: NSView {
 
 // MARK: - Step tracker
 
-/// Completed: green check. Current: accent ring, bold label, stage detail.
-/// Upcoming: grey ring. A line connects them, filled up to the current step.
+/// Equal parts of one line: white when done, half white while it is the step's
+/// turn, empty before. Under each its name, the current one in white.
 struct StepTrackerView: View {
     var steps: [Step]
-    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
 
     var body: some View {
-        if steps.isEmpty {
-            EmptyView()
-        } else {
-            GeometryReader { geo in
-                let count = max(steps.count, 1)
-                let current = steps.firstIndex { $0.status == .current } ?? steps.count
-                ZStack(alignment: .topLeading) {
-                    // The connector: track + filled portion.
-                    ConnectorLine(
-                        width: geo.size.width,
-                        count: count,
-                        filledUpTo: current,
-                        differentiate: differentiate
-                    )
-                    HStack(spacing: 0) {
-                        ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                            StepColumnView(step: step, index: index, total: steps.count)
-                                .frame(maxWidth: .infinity)
-                        }
-                    }
+        if !steps.isEmpty {
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                    StepColumnView(step: step, index: index, total: steps.count)
                 }
             }
-            .frame(height: 42)
             .accessibilityElement(children: .contain)
         }
-    }
-}
-
-private struct ConnectorLine: View {
-    var width: CGFloat
-    var count: Int
-    var filledUpTo: Int
-    var differentiate: Bool
-
-    private static let circleDiameter: CGFloat = 20
-    private var y: CGFloat { Self.circleDiameter / 2 }
-
-    var body: some View {
-        // Column centres sit at (i + 0.5) * stepWidth; the track runs from
-        // the first to the last centre, filled green up to the current
-        // step's centre (the filled portion is min(filledUpTo, count - 1)
-        // segments wide).
-        let stepWidth = width / CGFloat(count)
-        let track = width - stepWidth
-        let filled = min(CGFloat(filledUpTo), CGFloat(count - 1)) * stepWidth
-        ZStack(alignment: .leading) {
-            Capsule()
-                .fill(differentiate ? Color.secondary.opacity(0.6) : Color.secondary.opacity(0.3))
-                .frame(width: track, height: 3)
-            Capsule()
-                .fill(Color.green)
-                .frame(width: filled, height: 3)
-        }
-        // Both capsules start at x = 0; shift them onto the first column
-        // centre so the track runs centre-to-centre across the steps.
-        .frame(width: width, alignment: .leading)
-        .offset(x: stepWidth / 2, y: y - 1.5)
-        .accessibilityHidden(true)
     }
 }
 
@@ -1299,24 +1321,25 @@ private struct StepColumnView: View {
     var index: Int
     var total: Int
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 5) {
-            circle
-                .frame(width: 20, height: 20)
-            VStack(spacing: 1) {
-                Text(SessionDisplay(l10n).step(step.title))
-                    .font(.caption.weight(step.status == .current ? .semibold : .regular))
-                    .foregroundStyle(labelColor)
-                    .lineLimit(1)
-                if let detail = step.detail {
-                    Text(SessionDisplay(l10n).stage(detail))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
+        VStack(alignment: .leading, spacing: 7) {
+            ProgressLine(filled: filled)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: filled)
+            HStack(spacing: 4) {
+                if differentiate, step.status == .completed {
+                    Image(systemName: "checkmark").font(.system(size: 9, weight: .semibold))
                 }
+                Text(SessionDisplay(l10n).step(step.title))
+                    .lineLimit(1)
             }
+            .font(step.status == .current ? MonoType.step.weight(.semibold) : MonoType.small)
+            .foregroundStyle(step.status == .current ? Mono.primary : Mono.secondary)
+            .frame(height: 17, alignment: .bottom)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(step.detail.map(SessionDisplay(l10n).stage) ?? "")
         .accessibilityElement()
         .accessibilityLabel(l10n.format(
             "step.label", table: .session, Int64(index + 1), Int64(total), SessionDisplay(l10n).step(step.title), statusText
@@ -1324,36 +1347,11 @@ private struct StepColumnView: View {
         .accessibilityValue(step.detail.map(SessionDisplay(l10n).stage) ?? "")
     }
 
-    @ViewBuilder
-    private var circle: some View {
+    private var filled: Double {
         switch step.status {
-        case .completed:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 20))
-                // Palette: white check on a green disc, so the check survives
-                // antialiasing at 1x instead of washing into the green.
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(Color.white, Color(nsColor: .systemGreen))
-        case .current:
-            ZStack {
-                Circle().fill(.thinMaterial)
-                Circle().strokeBorder(Color.accentColor, lineWidth: 3)
-                if differentiate {
-                    Image(systemName: "circle.fill")
-                        .font(.system(size: 7))
-                        .foregroundStyle(Color.accentColor)
-                }
-            }
-        case .upcoming:
-            Circle().strokeBorder(Color.secondary.opacity(0.55), lineWidth: 1.5)
-        }
-    }
-
-    private var labelColor: Color {
-        switch step.status {
-        case .completed: Color.completedStepLabel
-        case .current: .primary
-        case .upcoming: .secondary
+        case .completed: 1
+        case .current: 0.5
+        case .upcoming: 0
         }
     }
 
@@ -1376,19 +1374,15 @@ struct LocalModelBadgeView: View {
 
     var body: some View {
         Button(action: { showPopover.toggle() }) {
-            HStack(spacing: 5) {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 9, weight: .semibold))
+            HStack(spacing: 7) {
+                Image(systemName: "lock")
+                    .font(.system(size: 11))
                 Text(l10n.string("model.title", table: .session))
-                    .font(.caption)
+                    .font(MonoType.small)
             }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(Capsule().fill(Color.primary.opacity(0.07)))
-            .overlay {
-                Capsule().strokeBorder(.separator, lineWidth: Contrast.separatorLineWidth)
-            }
+            .foregroundStyle(Mono.secondary)
+            .frame(minHeight: 24)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showPopover, arrowEdge: .top) {
@@ -1654,7 +1648,7 @@ private func appIcon(named name: String, bundleId: String? = nil) -> NSImage? {
 }
 
 /// A notification-style banner for previews that carry no screen point
-/// (open, open URL, press). It is headlined from Skyfall — orb and app name —
+/// (open, open URL, press). It is headlined from Skyfall — waveform and app name —
 /// so it never reads as part of the target app, and it slides in when a new
 /// proposal arrives (the pointer view re-creates it per proposal via `.id`).
 private struct SkyfallNotificationBanner: View {
@@ -1665,20 +1659,22 @@ private struct SkyfallNotificationBanner: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            // Skyfall attribution: the orb and the app name.
-            SkyfallMarkView(activity: .idle)
-                .frame(width: 24, height: 24)
+            // Skyfall attribution: the waveform and the app name.
+            WaveformView(activity: .idle)
+                .frame(width: 40, height: 20)
             Text(l10n.string("appName", table: .common))
-                .font(.callout.weight(.semibold))
-            Divider()
-                .frame(height: 18)
+                .font(MonoType.strong)
+            Rectangle()
+                .fill(Mono.divider)
+                .frame(width: 1, height: 18)
             actionContent
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .foregroundStyle(Mono.primary)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 11)
         .frame(maxWidth: 460)
-        .panelSurface(cornerRadius: 16)
-        .background { PanelShadow(cornerRadius: 16) }
+        .panelSurface(cornerRadius: Mono.groupRadius)
+        .background { PanelShadow(cornerRadius: Mono.groupRadius) }
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : -14)
         .onAppear {
@@ -1719,51 +1715,45 @@ private struct SkyfallNotificationBanner: View {
                         .frame(width: 26, height: 26)
                 }
                 Text(l10n.format("step.open", table: .session, action.label ?? ""))
-                    .font(.callout)
+                    .font(MonoType.body)
             }
         case .openURL:
             HStack(spacing: 8) {
                 Image(systemName: "link")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.system(size: 14))
                 Text(l10n.format("step.open", table: .session, action.text ?? action.label ?? ""))
-                    .font(.callout)
+                    .font(MonoType.body)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
         case .key:
             HStack(spacing: 8) {
                 Text(l10n.string("verb.press", table: .session))
-                    .font(.callout)
-                PanelFill()
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .frame(width: 44, height: 26)
-                    .overlay {
-                        Text(action.keys ?? "")
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    }
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(.separator, lineWidth: Contrast.separatorLineWidth)
-                    }
+                    .font(MonoType.body)
+                Text(action.keys ?? "")
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .fixedSize()
+                    .padding(.horizontal, 10)
+                    .frame(minWidth: 44, minHeight: 26)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Mono.control))
             }
         case .scroll:
             HStack(spacing: 8) {
                 Image(systemName: action.direction == .up ? "arrow.up" : "arrow.down")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .font(.system(size: 14))
                 Text(scrollText)
-                    .font(.callout)
+                    .font(MonoType.body)
             }
         case .type:
             HStack(spacing: 8) {
                 Image(systemName: "text.bubble")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.system(size: 14))
                 Text(l10n.format("step.type", table: .session, action.text ?? ""))
-                    .font(.callout)
+                    .font(MonoType.body)
             }
         default:
             Text(action.label ?? "")
-                .font(.callout)
+                .font(MonoType.body)
         }
     }
 }
@@ -1774,12 +1764,11 @@ struct LabelChipView: View {
     var body: some View {
         Text(text)
             .font(.caption.weight(.medium))
+            .foregroundStyle(Mono.primary)
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(PanelFill().clipShape(Capsule()))
-            .overlay {
-                Capsule().strokeBorder(.separator, lineWidth: Contrast.separatorLineWidth)
-            }
+            .background(Capsule().fill(Mono.surface))
+            .overlay { Capsule().strokeBorder(Contrast.outline) }
             .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
     }
 }
@@ -1814,8 +1803,7 @@ extension EnvironmentValues {
 
 /// System Settings › Accessibility › Display › Increase Contrast. SwiftUI
 /// has no environment key for it, so the preference domain is read once per
-/// process; under Increase Contrast the separators draw one point thick
-/// instead of half a point.
+/// process; under Increase Contrast the outlines are bright instead of faint.
 private enum Contrast {
     static let enabled: Bool = {
         guard let value = CFPreferencesCopyAppValue(
@@ -1825,48 +1813,41 @@ private enum Contrast {
         return value != 0
     }()
 
-    static var separatorLineWidth: CGFloat { enabled ? 1.0 : 0.5 }
+    static var outline: Color { enabled ? .white.opacity(0.55) : Mono.hairline }
 }
 
-/// The panel surface: Liquid Glass with a wash of white in Light and black in
-/// Dark over it, so what is behind shows faintly and the text stays readable.
-/// A solid window background under Reduce Transparency; in snapshot mode the
-/// translucent fill that stands in for the glass in ImageRenderer.
+/// The panel surface: Liquid Glass under a dark wash that lets hardly anything
+/// through, so it looks the same on any wallpaper. Solid under Reduce
+/// Transparency; in snapshot mode only the wash, for ImageRenderer draws no glass.
 private struct PanelSurface: View {
     var cornerRadius: CGFloat
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.skyfallReduceTransparency) private var overrideReduceTransparency
     @Environment(\.skyfallSnapshotSurface) private var snapshotSurface
-    @Environment(\.colorScheme) private var colorScheme
 
     private var reduceTransparency: Bool { systemReduceTransparency || overrideReduceTransparency }
 
     /// How much of the wash covers the glass.
-    private static let wash = 0.4
+    private static let wash = 0.92
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if reduceTransparency {
-            shape.fill(Color(nsColor: .windowBackgroundColor)).overlay { outline(shape) }
+            shape.fill(Mono.surface).overlay { outline(shape) }
         } else if snapshotSurface {
-            shape.fill(PanelSurface.snapshotFill(colorScheme: colorScheme)).overlay { outline(shape) }
+            // Dark glass would take most of the light away; here nothing does.
+            shape.fill(Mono.surface.opacity(0.97)).overlay { outline(shape) }
         } else {
-            shape.fill((colorScheme == .dark ? Color.black : .white).opacity(Self.wash))
+            shape.fill(Mono.surface.opacity(Self.wash))
                 .background { Color.clear.glassEffect(.regular, in: shape) }
-                // The glass lights its own edge.
-                .overlay { if Contrast.enabled { outline(shape) } }
+                .overlay { outline(shape) }
                 // Nothing of the glass outside the shape: the panel would cut it off.
                 .clipShape(shape)
         }
     }
 
     private func outline(_ shape: RoundedRectangle) -> some View {
-        shape.strokeBorder(.separator, lineWidth: Contrast.separatorLineWidth)
-    }
-
-    /// White ~85% in Light, dark ~80% in Dark: the look without a window to blur.
-    static func snapshotFill(colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark ? Color(white: 0.13).opacity(0.80) : Color.white.opacity(0.85)
+        shape.strokeBorder(Contrast.outline)
     }
 }
 
@@ -1900,45 +1881,4 @@ extension View {
     func panelSurface(cornerRadius: CGFloat) -> some View {
         background { PanelSurface(cornerRadius: cornerRadius) }
     }
-}
-
-/// A material fill for small shapes (the card arrow, label chips, keys) that clip a panel-material background.
-struct PanelFill: View {
-    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
-    @Environment(\.skyfallReduceTransparency) private var overrideReduceTransparency
-    @Environment(\.skyfallSnapshotSurface) private var snapshotSurface
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var reduceTransparency: Bool { systemReduceTransparency || overrideReduceTransparency }
-
-    var body: some View {
-        Rectangle()
-            .fill(
-                reduceTransparency ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor))
-                : snapshotSurface ? AnyShapeStyle(PanelSurface.snapshotFill(colorScheme: colorScheme))
-                : AnyShapeStyle(.thickMaterial)
-            )
-    }
-}
-
-/// The card's down-pointing arrow.
-struct CardArrowShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
-        path.closeSubpath()
-        return path
-    }
-}
-
-extension Color {
-    /// Green for completed-step captions with enough contrast for small text on
-    /// the panel material: a darker green in Light, the system green in Dark.
-    static let completedStepLabel = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .vibrantDark]) != nil
-            ? .systemGreen
-            : NSColor(srgbRed: 0.10, green: 0.50, blue: 0.22, alpha: 1)
-    })
 }

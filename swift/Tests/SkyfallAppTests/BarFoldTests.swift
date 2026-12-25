@@ -4,7 +4,7 @@ import SwiftUI
 import Testing
 @testable import SkyfallApp
 
-/// The bar folding to the orb and back.
+/// The bar folding to the pill and back.
 @MainActor @Suite struct BarFoldTests {
     private func bar(listening: Bool) -> SkyfallBarView {
         var snapshot = SessionSnapshot()
@@ -19,17 +19,25 @@ import Testing
         )
     }
 
-    @Test func theSurfaceGrowsFromTheOrbToTheWholeBar() {
-        func morph(_ progress: Double) -> BarMorph {
+    @Test func theSurfaceGrowsFromThePillToTheWholeBar() {
+        func morph(_ progress: Double, widening: Double = 0) -> BarMorph {
             BarMorph(
-                progress: progress, bar: bar(listening: true), expanded: true,
-                barSize: CGSize(width: 480, height: 56), orbCenter: CGPoint(x: 240, y: 34)
+                progress: progress, widening: widening, bar: bar(listening: true), expanded: true,
+                barSize: CGSize(width: 600, height: 66), pillCenter: CGPoint(x: 300, y: 42)
             )
         }
-        #expect(morph(0).surface == CGRect(x: 218, y: 12, width: 44, height: 44))
-        #expect(morph(0).markCenter == CGPoint(x: 240, y: 34))
-        #expect(morph(1).surface == CGRect(x: 0, y: 0, width: 480, height: 56))
-        #expect(morph(1).markCenter == CGPoint(x: 31, y: 28))
+        #expect(morph(0).surface == CGRect(x: 258.5, y: 18, width: 83, height: 48))
+        #expect(morph(0).waveCenter == CGPoint(x: 300, y: 42))
+        #expect(morph(0).waveWidth == 58)
+        #expect(morph(1).surface == CGRect(x: 0, y: 0, width: 600, height: 66))
+        #expect(morph(1).waveCenter == CGPoint(x: 66, y: 33))
+        #expect(morph(1).waveWidth == 92)
+        // Someone speaks: it grows to the right, the bar does not.
+        #expect(morph(1, widening: 1).waveCenter == CGPoint(x: 122.5, y: 33))
+        #expect(morph(1, widening: 1).waveWidth == 205)
+        #expect(morph(1, widening: 1).surface == morph(1).surface)
+        // Folded it is always as wide as the pill's.
+        #expect(morph(0, widening: 1).waveWidth == 58)
     }
 
     @Test func thePanelShrinksOnlyAfterTheBarHasFolded() async throws {
@@ -45,7 +53,7 @@ import Testing
         while panels.barPanel.frame == unfolded, .now < deadline {
             try await Task.sleep(for: .milliseconds(50))
         }
-        #expect(panels.barPanel.frame.size == NSSize(width: 44, height: 44))
+        #expect(panels.barPanel.frame.size == NSSize(width: 83, height: 48))
     }
 
     @Test func unfoldingAgainWhileFoldingKeepsTheBar() async throws {
@@ -110,7 +118,7 @@ import Testing
         #expect(!panels.barPanel.isVisible)
     }
 
-    @Test func anIconAskedForWhileTheBarFoldsStays() async throws {
+    @Test func aPillAskedForWhileTheBarFoldsStays() async throws {
         _ = NSApplication.shared
         let panels = PanelController()
         update(panels, listening: true)
@@ -123,15 +131,86 @@ import Testing
         panels.hideBar()
     }
 
-    @Test func theFoldedIconTellsWhetherTheMicrophoneIsOn() {
+    @Test func theFoldedPillTellsWhetherTheMicrophoneIsOn() {
         func label(muted: Bool, awaitsPhrase: Bool) -> String {
-            AppIconView(
+            BarWaveView(
                 actsEverywhere: false, level: 0, muted: muted, folded: true, awaitsPhrase: awaitsPhrase
             ).accessibilityLabel
         }
         #expect(label(muted: true, awaitsPhrase: true) == "Skyfall, microphone muted")
         #expect(label(muted: false, awaitsPhrase: true) == "Skyfall, waiting for “Hey Skyfall”")
         #expect(label(muted: false, awaitsPhrase: false) == "Skyfall, microphone on")
+    }
+
+    @Test func theBarIsAsWideAsInTheDesignAndDoesNotGrowWithTheVoice() {
+        func size(_ change: (inout SkyfallBarView) -> Void = { _ in }) -> CGSize {
+            var bar = bar(listening: true)
+            change(&bar)
+            return NSHostingView(rootView: bar).fittingSize
+        }
+        #expect(size() == CGSize(width: 600, height: 66))
+        #expect(size { $0.hearsVoice = true } == size())
+        #expect(size { $0.typing = true } == size())
+        let long = String(repeating: "A very long window title ", count: 9)
+        #expect(size { $0.snapshot.target = TargetInfo(appName: "Safari", pid: 1, location: long) } == size())
+        #expect(size {
+            $0.typing = true
+            $0.snapshot.target = TargetInfo(appName: "Safari", pid: 1, location: long)
+        } == size())
+        // Live, too: the panel stays as it is.
+        let panels = PanelController()
+        update(panels, listening: true)
+        let frame = panels.barPanel.frame
+        var speaking = bar(listening: true)
+        speaking.hearsVoice = true
+        speaking.snapshot.target = TargetInfo(appName: "Safari", pid: 0, location: long)
+        panels.update(
+            bar: speaking, card: SkyfallCardView(snapshot: SessionSnapshot()),
+            pointer: nil, targetPid: 0, hasPointer: false
+        )
+        #expect(panels.barPanel.frame == frame)
+    }
+
+    @Test func theWaveformWidensOnlyBesideAShortWord() {
+        func isWide(_ change: (inout SkyfallBarView) -> Void) -> Bool {
+            var bar = bar(listening: true)
+            bar.hearsVoice = true
+            change(&bar)
+            return bar.isWaveWide
+        }
+        #expect(isWide { _ in })
+        #expect(isWide { $0.hearsVoice = false; $0.snapshot.state = .speaking })
+        #expect(!isWide { $0.hearsVoice = false })
+        // The field lies beside the narrow one.
+        #expect(!isWide { $0.typing = true })
+        #expect(!isWide { $0.typing = true; $0.snapshot.state = .speaking })
+        #expect(!isWide { $0.snapshot.awaitsPhrase = true })
+        #expect(!isWide { $0.snapshot.state = .acting })
+        #expect(!isWide { $0.snapshot.statusText = "Hold ⌥Space to talk" })
+    }
+
+    @Test func aVoiceTakesAMomentToCountAndOutlastsItsPauses() {
+        var voice = VoicePresence()
+        let start = Date()
+        func hear(_ level: Double, _ seconds: Double) -> Bool {
+            voice.hear(level, at: start.addingTimeInterval(seconds))
+            return voice.isPresent
+        }
+        // One loud moment, such as a door.
+        #expect(!hear(0.9, 0))
+        #expect(!hear(0.1, 0.05))
+        #expect(!hear(0.9, 1))
+        #expect(hear(0.9, 1.2))
+        // Between syllables and words.
+        #expect(hear(0, 1.3))
+        #expect(hear(0, 2.2))
+        #expect(hear(0.3, 2.3))
+        #expect(hear(0, 2.4))
+        #expect(hear(0, 3.3))
+        #expect(!hear(0, 3.6))
+        // Louder than a pause, but not clearly a voice.
+        #expect(!hear(0.3, 3.7))
+        #expect(!hear(0.3, 5))
     }
 
     @Test func theChoiceForTheIdleBarIsKept() {
@@ -147,15 +226,15 @@ import Testing
         let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SKYFALL_FOLD_FRAMES"]!)
         let view = bar(listening: true)
         let size = NSHostingView(rootView: view).fittingSize
-        let orbCenter = CGPoint(x: size.width / 2, y: size.height - 22)
+        let pillCenter = CGPoint(x: size.width / 2, y: size.height - 24)
         let frames = VStack(spacing: 40) {
             ForEach([1, 0.8, 0.6, 0.4, 0.2, 0.05, 0], id: \.self) { progress in
                 BarMorph(
                     progress: progress, bar: view, expanded: progress > 0, barSize: size,
-                    orbCenter: orbCenter
+                    pillCenter: pillCenter
                 )
                 .background {
-                    FoldingBarShadow.Morph(progress: progress, barSize: size, orbCenter: orbCenter)
+                    FoldingBarShadow.Morph(progress: progress, barSize: size, pillCenter: pillCenter)
                         .padding(-PanelShadow.margin)
                 }
             }
