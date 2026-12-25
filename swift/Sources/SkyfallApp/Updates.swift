@@ -31,7 +31,8 @@ final class UpdateModel: ObservableObject {
         case failed(String)
     }
 
-    nonisolated static let repository = (owner: "PycKamil", name: "skyfall")
+    /// This fork: a release of the original would bring back its design.
+    nonisolated static let repository = (owner: "nhaasmann", name: "skyfall")
     static let checksKey = "skyfall.checksForUpdates"
 
     @Published private(set) var state: State = .idle
