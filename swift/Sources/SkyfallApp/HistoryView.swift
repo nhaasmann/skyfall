@@ -1,6 +1,7 @@
 import AppKit
 import SkyfallL10n
 import SkyfallSession
+import SkyfallTheme
 import SwiftUI
 
 // ---------------------------------------------------------------------------
@@ -54,8 +55,8 @@ struct HistoryView: View {
                     Section(day.title(l10n: l10n)) {
                         ForEach(rows, id: \.0) { index, entry in
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.request).font(.callout).lineLimit(2)
-                                Text(entry.action).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Text(entry.request).lineLimit(2)
+                                Text(entry.action).font(MonoMetrics.detailFont).foregroundStyle(Mono.secondary).lineLimit(1)
                             }
                             .tag(index)
                             .accessibilityLabel(l10n.format("history.entry.label", table: .settings, entry.request, entry.action))
@@ -63,6 +64,10 @@ struct HistoryView: View {
                     }
                 }
             }
+            // The chosen entry, which would be in the accent color.
+            .tint(Mono.control)
+            .scrollContentBackground(.hidden)
+            .background(Mono.surface)
             .searchable(text: $query, placement: .sidebar, prompt: Text(l10n.string("history.search", table: .settings)))
             .navigationTitle(l10n.string("history.title", table: .settings))
             .navigationSplitViewColumnWidth(min: 220, ideal: 260)
@@ -84,6 +89,10 @@ struct HistoryView: View {
             }
         }
         .frame(minWidth: 640, minHeight: 420)
+        // Not `monoWindowContent`: its tint dims the toolbar's buttons.
+        .background(Mono.surface)
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(.dark)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button(l10n.string("history.clearAll", table: .settings)) {
@@ -115,8 +124,8 @@ struct HistoryView: View {
             let style = Date.FormatStyle(date: .abbreviated, time: .standard, locale: l10n.locale)
             labeled(l10n.string("history.time", table: .settings), entry.timestamp.formatted(style))
             Text(l10n.string("history.path", table: .settings))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(MonoMetrics.detailFont)
+                .foregroundStyle(Mono.secondary)
             Spacer()
         }
         .padding(20)
@@ -125,7 +134,7 @@ struct HistoryView: View {
 
     private func labeled(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(MonoMetrics.detailFont).foregroundStyle(Mono.secondary)
             Text(value).font(.body).textSelection(.enabled)
         }
     }
@@ -155,6 +164,8 @@ final class HistoryController {
             backing: .buffered, defer: true
         )
         window.title = title
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = NSColor(Mono.surface)
         window.minSize = NSSize(width: 640, height: 420)
         window.isReleasedWhenClosed = false
         window.setFrameAutosaveName("SkyfallHistory")

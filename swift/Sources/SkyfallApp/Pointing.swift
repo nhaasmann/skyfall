@@ -1,6 +1,7 @@
 import SkyfallCore
 import SkyfallL10n
 import SkyfallSession
+import SkyfallTheme
 import SwiftUI
 
 // ---------------------------------------------------------------------------
@@ -22,13 +23,13 @@ struct PointingSections: View {
         Section(l10n.string("pointing.title", table: .settings)) {
             Toggle(isOn: $pointing.clicks) {
                 SettingsRowLabel(
-                    symbol: "cursorarrow.click", tint: .blue, title: l10n.string("pointing.click.title", table: .settings),
+                    symbol: "cursorarrow.click", title: l10n.string("pointing.click.title", table: .settings),
                     detail: l10n.string("pointing.click.detail", table: .settings)
                 )
             }
             Toggle(isOn: $pointing.answers) {
                 SettingsRowLabel(
-                    symbol: "questionmark", tint: .purple, title: l10n.string("pointing.ask.title", table: .settings),
+                    symbol: "questionmark", title: l10n.string("pointing.ask.title", table: .settings),
                     detail: l10n.string("pointing.ask.detail", table: .settings)
                 )
             }
@@ -43,24 +44,18 @@ struct PointingSections: View {
     }
 }
 
-/// A row with a small colored picture, as in System Settings.
+/// A row with a small picture on a gray tile.
 struct SettingsRowLabel: View {
     let symbol: String
-    let tint: Color
     let title: String
     let detail: String
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: 6).fill(tint.gradient))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
+            MonoSymbolTile(symbol: symbol)
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+                Text(detail).font(MonoMetrics.detailFont).foregroundStyle(Mono.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -82,8 +77,8 @@ struct SettingsFootnote: View {
             if let symbol { Image(systemName: symbol).accessibilityHidden(true) }
             Text(text)
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .font(MonoMetrics.detailFont)
+        .foregroundStyle(Mono.secondary)
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -99,12 +94,11 @@ struct SpokenExchange: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(said, systemImage: "waveform")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Mono.secondary)
             Label(reply, systemImage: replySymbol)
-                .foregroundStyle(dimmed ? .secondary : .primary)
+                .foregroundStyle(dimmed ? Mono.secondary : Mono.primary)
                 .lineLimit(2)
         }
-        .font(.callout)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -153,7 +147,7 @@ private struct PointingPreview: View {
                         ? l10n.format("pointing.description", table: .settings, name, help) : off,
                     replySymbol: pointing.answers ? "text.bubble" : "minus.circle", dimmed: !pointing.answers
                 )
-                Divider()
+                Rectangle().fill(Mono.hairline).frame(width: 1)
                 SpokenExchange(
                     said: l10n.string("pointing.click.example", table: .settings),
                     reply: !pointing.clicks ? off : l10n.format(
@@ -170,24 +164,24 @@ private struct PointingPreview: View {
     private var window: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0).frame(width: 9, height: 9) }
+                ForEach(0..<3, id: \.self) { _ in Circle().fill(Mono.control).frame(width: 9, height: 9) }
                 Spacer()
                 ForEach(Self.icons.indices, id: \.self, content: button)
             }
             .padding(.horizontal, 12)
             .frame(height: 44)
-            .background(.quaternary.opacity(0.5))
+            .background(Mono.raised.opacity(0.7))
             VStack(alignment: .leading, spacing: 8) {
                 ForEach([150, 260, 220], id: \.self) { width in
-                    Capsule().fill(.quaternary).frame(width: width, height: 6)
+                    Capsule().fill(Mono.track).frame(width: width, height: 6)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
         }
-        .background(.background)
-        .clipShape(RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.separator))
+        .background(Mono.well)
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .monoHairline(cornerRadius: 11)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(l10n.string("pointing.sample", table: .settings))
     }
@@ -195,10 +189,10 @@ private struct PointingPreview: View {
     private func button(_ index: Int) -> some View {
         let on = index == shown
         return Image(systemName: Self.icons[index].symbol)
-            .font(.system(size: 14))
+            .font(.system(size: 15))
             .frame(width: 32, height: 28)
-            .background(RoundedRectangle(cornerRadius: 6).fill(on ? Color.accentColor.opacity(0.16) : .clear))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? Color.accentColor : .clear, lineWidth: 1.5))
+            .background(RoundedRectangle(cornerRadius: 6).fill(on ? Mono.control : .clear))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? Mono.accent : .clear, lineWidth: 1.5))
             .overlay(alignment: .bottomTrailing) {
                 if on, hovered == nil {
                     Image(systemName: "cursorarrow")

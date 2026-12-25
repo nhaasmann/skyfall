@@ -1,6 +1,8 @@
 import SkyfallCore
 import SkyfallL10n
+import SkyfallOnboarding
 import SkyfallSession
+import SkyfallTheme
 import SwiftUI
 
 // ---------------------------------------------------------------------------
@@ -9,6 +11,7 @@ import SwiftUI
 
 struct ListeningSections: View {
     @Environment(\.l10n) private var l10n
+    @Environment(\.isEnabled) private var isEnabled
     @Binding var activation: VoiceActivation
     @Binding var nameAlone: Bool
     @Binding var staysAwakeSeconds: Double
@@ -18,33 +21,32 @@ struct ListeningSections: View {
 
     var body: some View {
         Section {
-            HStack(spacing: 10) {
+            HStack(spacing: 11) {
                 ForEach(Self.modes, id: \.self, content: card)
             }
             .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 0) {
                 ForEach(Array(examples.enumerated()), id: \.offset) { index, example in
-                    if index > 0 { Divider().padding(.leading, 26) }
+                    if index > 0 { Rectangle().fill(Mono.divider).frame(height: 1).padding(.leading, 26) }
                     exampleRow(example)
                 }
             }
+            .opacity(isEnabled ? 1 : 0.45)
             if activation == .wakePhrase {
                 Toggle(isOn: $nameAlone) {
                     Text(l10n.string("listening.name", table: .settings))
                     Text(l10n.string("listening.name.detail", table: .settings))
                 }
-                Picker(selection: $staysAwakeSeconds) {
-                    ForEach(VoiceSettings.staysAwakeChoices, id: \.self) { seconds in
-                        Text(seconds == 0
+                MonoMenuPicker(
+                    l10n.string("listening.followUp", table: .settings),
+                    detail: l10n.string("listening.followUp.detail", table: .settings),
+                    selection: $staysAwakeSeconds,
+                    options: VoiceSettings.staysAwakeChoices.map { seconds in
+                        MonoMenuOption(seconds == 0
                             ? l10n.string("listening.alwaysSay", table: .settings)
-                            : l10n.format("listening.seconds", table: .settings, Int(seconds)))
-                            .tag(seconds)
+                            : l10n.format("listening.seconds", table: .settings, Int(seconds)), seconds)
                     }
-                } label: {
-                    Text(l10n.string("listening.followUp", table: .settings))
-                    Text(l10n.string("listening.followUp.detail", table: .settings))
-                }
-                .pickerStyle(.menu)
+                )
             }
         } header: {
             Text(l10n.string("listening.title", table: .settings))
@@ -86,22 +88,17 @@ struct ListeningSections: View {
                 VStack(spacing: 2) {
                     Text(title(mode)).fontWeight(.semibold)
                     Text(detail(mode))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(MonoMetrics.detailFont)
+                        .foregroundStyle(Mono.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .multilineTextAlignment(.center)
             }
-            .padding(10)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(RoundedRectangle(cornerRadius: 9).fill(selected ? Color.accentColor.opacity(0.12) : .clear))
-            .overlay(
-                RoundedRectangle(cornerRadius: 9)
-                    .strokeBorder(selected ? Color.accentColor : .secondary.opacity(0.25), lineWidth: selected ? 1.5 : 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 9))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MonoCardStyle(isSelected: selected))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
@@ -133,14 +130,13 @@ struct ListeningSections: View {
     private func exampleRow(_ example: Example) -> some View {
         HStack(spacing: 10) {
             Image(systemName: example.does == nil ? "speaker.slash" : "waveform")
-                .foregroundStyle(example.does == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.accentColor))
+                .foregroundStyle(Mono.secondary.opacity(example.does == nil ? 0.6 : 1))
                 .frame(width: 16)
                 .accessibilityHidden(true)
-            Text(example.said).foregroundStyle(example.does == nil ? .secondary : .primary)
+            Text(example.said).foregroundStyle(example.does == nil ? Mono.secondary : Mono.primary)
             Spacer()
-            Text(example.does ?? l10n.string("listening.ignored", table: .settings)).foregroundStyle(.secondary)
+            Text(example.does ?? l10n.string("listening.ignored", table: .settings)).foregroundStyle(Mono.secondary)
         }
-        .font(.callout)
         .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
     }
@@ -152,7 +148,7 @@ private struct ListeningPicture: View {
     let selected: Bool
 
     var body: some View {
-        let tint = selected ? Color.accentColor : .secondary
+        let tint = selected ? Mono.accent : Mono.secondary
         Group {
             switch mode {
             case .handsFree:
@@ -168,7 +164,7 @@ private struct ListeningPicture: View {
                         .foregroundStyle(tint)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(Capsule().fill(tint.opacity(0.16)))
+                        .background(Capsule().fill(tint.opacity(0.18)))
                     HStack(spacing: 4) {
                         ForEach(Array([16, 30, 22].enumerated()), id: \.offset) { _, height in
                             Capsule().fill(tint).frame(width: 4, height: CGFloat(height))
@@ -190,7 +186,6 @@ private struct ListeningPicture: View {
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(tint)
             .frame(width: width, height: 26)
-            .background(RoundedRectangle(cornerRadius: 6).fill(tint.opacity(0.1)))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(tint.opacity(0.5)))
     }
 }

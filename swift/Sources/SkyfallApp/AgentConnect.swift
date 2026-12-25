@@ -1,6 +1,7 @@
 import AppKit
 import SkyfallL10n
 import SkyfallSession
+import SkyfallTheme
 import SwiftUI
 
 // ---------------------------------------------------------------------------
@@ -528,13 +529,13 @@ struct AgentListSection: View {
         let works = working.map(agent.names.contains) == true
         return HStack(spacing: 5) {
             if works || agent.isLive {
-                Circle().fill(works ? .blue : .green).frame(width: 7, height: 7).accessibilityHidden(true)
+                Circle().fill(works ? Mono.accent : Mono.secondary).frame(width: 7, height: 7).accessibilityHidden(true)
             } else {
-                Image(systemName: "checkmark").font(.caption).accessibilityHidden(true)
+                Image(systemName: "checkmark").font(MonoMetrics.detailFont).accessibilityHidden(true)
             }
             Text(text(works ? "agents.busy" : agent.isLive ? "agents.live" : "agents.added"))
         }
-        .font(.callout).foregroundStyle(.secondary)
+        .foregroundStyle(Mono.secondary)
     }
 
     /// The menu of a row; `items` come after the limits.
@@ -562,7 +563,7 @@ struct AgentListSection: View {
         let agent = presence([name])
         return HStack(spacing: 8) {
             SettingsRowLabel(
-                symbol: "puzzlepiece.extension.fill", tint: .gray, title: name, detail: agent.detail(l10n: l10n) ?? ""
+                symbol: "puzzlepiece.extension.fill", title: name, detail: agent.detail(l10n: l10n) ?? ""
             )
             .help(agent.help(l10n: l10n))
             .accessibilityElement(children: .combine)
@@ -582,8 +583,8 @@ struct AgentListSection: View {
                 icon(client)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(client.name)
-                    Text(detail(client, state, agent)).font(.caption)
-                        .foregroundStyle(connector.failed.contains(client) ? .red : .secondary)
+                    Text(detail(client, state, agent)).font(MonoMetrics.detailFont)
+                        .foregroundStyle(connector.failed.contains(client) ? Mono.warning : Mono.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -654,19 +655,14 @@ struct AgentListSection: View {
     private func icon(_ client: AgentClient) -> some View {
         if client == .cursor, connector.states[client] != .missing, let app = AgentInstaller().cursorApp() {
             Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
-                .resizable().frame(width: 26, height: 26).accessibilityHidden(true)
+                .resizable().frame(width: 27, height: 27).accessibilityHidden(true)
         } else {
-            let (symbol, tint): (String, Color) = switch client {
-            case .claudeCode: ("terminal.fill", .orange)
-            case .codex: ("chevron.left.forwardslash.chevron.right", .indigo)
-            case .cursor: ("cursorarrow", .gray)
+            let symbol = switch client {
+            case .claudeCode: "terminal.fill"
+            case .codex: "chevron.left.forwardslash.chevron.right"
+            case .cursor: "cursorarrow"
             }
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: 6).fill(tint.gradient))
-                .accessibilityHidden(true)
+            MonoSymbolTile(symbol: symbol)
         }
     }
 
@@ -678,9 +674,9 @@ struct AgentListSection: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 7).fill(.quaternary.opacity(0.6)))
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Mono.well))
             HStack {
-                Text(text("agents.mcp")).font(.caption).foregroundStyle(.secondary)
+                Text(text("agents.mcp")).font(MonoMetrics.detailFont).foregroundStyle(Mono.secondary)
                 Spacer()
                 CopyButton(title: text("agents.copy"), text: json).controlSize(.small)
             }

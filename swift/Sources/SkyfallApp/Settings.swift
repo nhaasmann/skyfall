@@ -3,11 +3,12 @@ import SkyfallCore
 import SkyfallL10n
 import SkyfallOnboarding
 import SkyfallSession
+import SkyfallTheme
 import SwiftUI
 
 // MARK: - Settings
 
-/// The tabs of the Settings window, in toolbar order.
+/// The tabs of the Settings window, in the order of the strip.
 enum SettingsTab: String, CaseIterable {
     case general, actions, pointing, cursor, voice, agents, privacy, models, about
 
@@ -45,17 +46,15 @@ enum SettingsTab: String, CaseIterable {
         }
     }
 
+    /// The whole window, title bar and strip included. The tallest one fits a
+    /// 13-inch screen with its menu bar and Dock.
     var height: CGFloat {
         switch self {
-        case .general: return 720
-        case .actions: return 560
-        case .pointing: return 500
-        case .cursor: return 545
-        case .voice: return 750
-        case .agents: return 640
-        case .privacy: return 270
-        case .models: return 530
-        case .about: return 410
+        case .general, .pointing, .voice, .agents, .models: return 670
+        case .actions: return 710
+        case .cursor: return 676
+        case .privacy: return 410
+        case .about: return 540
         }
     }
 }
@@ -102,7 +101,9 @@ enum ThresholdPreset: String, CaseIterable, Sendable {
 @MainActor
 final class SettingsController {
     private var window: NSWindow?
+    /// Keeps the panes; the strip above them is ours.
     private let tabs = NSTabViewController()
+    private var header: NSHostingController<AnyView>?
     private var refreshPanes: [() -> Void] = []
     private let launchPreference = UILanguagePreference.load()
 
@@ -115,6 +116,7 @@ final class SettingsController {
                 item.label = tab.title(l10n: l10n)
                 item.viewController?.title = item.label
             }
+            refreshHeader()
             refresh()
         }
     }
@@ -229,46 +231,108 @@ final class SettingsController {
     func select(_ tab: SettingsTab) {
         makeWindowIfNeeded()
         tabs.selectedTabViewItemIndex = SettingsTab.allCases.firstIndex(of: tab) ?? 0
+        refreshHeader()
+        fitWindow()
     }
 
     func show() {
         makeWindowIfNeeded()
         models?.reconcileStatuses()
         refresh()
+        fitWindow()
         guard let window else { return }
         WindowPresence.track(window, l10n: l10n)
         window.makeKeyAndOrderFront(nil)
     }
 
+    var selectedTab: SettingsTab {
+        let index = tabs.selectedTabViewItemIndex
+        return SettingsTab.allCases.indices.contains(index) ? SettingsTab.allCases[index] : .general
+    }
+
+    /// What the strip says, in its order.
+    var tabLabels: [String] { tabs.tabViewItems.map(\.label) }
+
     private func makeWindowIfNeeded() {
         guard window == nil else { return }
-        tabs.tabStyle = .toolbar
+        tabs.tabStyle = .unspecified
+        tabs.canPropagateSelectedChildViewControllerTitle = false
         for tab in SettingsTab.allCases {
             let host = NSHostingController(rootView: makePane(tab))
             // A fixed size for each tab: longer content scrolls.
             host.sizingOptions = []
-            host.preferredContentSize = NSSize(width: SettingsTab.width, height: tab.height)
+            host.safeAreaRegions = []
             let item = NSTabViewItem(viewController: host)
             item.label = tab.title(l10n: l10n)
             host.title = item.label
-            item.image = NSImage(systemSymbolName: tab.symbol, accessibilityDescription: nil)
             tabs.addTabViewItem(item)
             refreshPanes.append { [weak self, weak host] in
                 guard let self else { return }
                 host?.rootView = self.makePane(tab)
             }
         }
-        let window = NSWindow(contentViewController: tabs)
+        let header = NSHostingController(rootView: AnyView(EmptyView()))
+        header.sizingOptions = []
+        // It lies under the transparent title bar.
+        header.safeAreaRegions = []
+        self.header = header
+        refreshHeader()
+
+        let window = NSWindow(contentViewController: SettingsRootController(header: header, panes: tabs))
         window.title = l10n.string("window.settings", table: .settings)
-        window.styleMask = [.titled, .closable]
-        window.toolbarStyle = .preference
+        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = NSColor(Mono.surface)
+        window.titlebarAppearsTransparent = true
+        // The header draws the title, in gray and in the place of the design.
+        window.titleVisibility = .hidden
+        // Empty: it makes the title bar as high as the design's.
+        let toolbar = NSToolbar()
+        toolbar.allowsDisplayModeCustomization = false
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
+        window.titlebarSeparatorStyle = .none
         window.isReleasedWhenClosed = false
-        window.center()
+        // Tab goes from the strip into the pane.
+        window.autorecalculatesKeyViewLoop = true
         self.window = window
+        fitWindow()
+        window.center()
+    }
+
+    /// The size of the chosen tab, with the title bar staying where it is.
+    private func fitWindow() {
+        guard let window else { return }
+        var frame = window.frame
+        let screen = (window.screen ?? NSScreen.main)?.visibleFrame
+        let height = min(selectedTab.height, screen?.height ?? .infinity)
+        guard frame.size != NSSize(width: SettingsTab.width, height: height) else { return }
+        frame.origin.y += frame.height - height
+        frame.size = NSSize(width: SettingsTab.width, height: height)
+        if let screen, window.isVisible { frame.origin.y = max(frame.origin.y, screen.minY) }
+        let animates = window.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        window.setFrame(frame, display: true, animate: animates)
+    }
+
+    private func refreshHeader() {
+        header?.rootView = AnyView(makeHeader(selectedTab, labels: tabLabels))
+    }
+
+    private func makeHeader(_ tab: SettingsTab, labels: [String]) -> some View {
+        SettingsHeader(
+            title: l10n.string("window.settings", table: .settings), labels: labels, selected: tab,
+            select: { [weak self] in self?.select($0) }
+        )
     }
 
     /// One tab as the window shows it, for the snapshots.
-    func snapshotView(_ tab: SettingsTab) -> some View { makePane(tab) }
+    func snapshotView(_ tab: SettingsTab) -> some View {
+        VStack(spacing: 0) {
+            makeHeader(tab, labels: SettingsTab.allCases.map { $0.title(l10n: l10n) })
+            makePane(tab)
+        }
+        .background(Mono.surface)
+    }
 
     private func makePane(_ tab: SettingsTab) -> some View {
         SettingsPane(
@@ -403,6 +467,152 @@ final class SettingsController {
     }
 }
 
+/// The header of the Settings window over the pane of the chosen tab.
+private final class SettingsRootController: NSViewController {
+    private let header: NSViewController
+    private let panes: NSViewController
+
+    init(header: NSViewController, panes: NSViewController) {
+        self.header = header
+        self.panes = panes
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    override func loadView() {
+        view = NSView(frame: NSRect(x: 0, y: 0, width: SettingsTab.width, height: SettingsTab.general.height))
+        for child in [header, panes] {
+            addChild(child)
+            child.view.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(child.view)
+            NSLayoutConstraint.activate([
+                child.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                child.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            ])
+        }
+        NSLayoutConstraint.activate([
+            header.view.topAnchor.constraint(equalTo: view.topAnchor),
+            header.view.heightAnchor.constraint(equalToConstant: SettingsHeader.height),
+            panes.view.topAnchor.constraint(equalTo: header.view.bottomAnchor),
+            panes.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+}
+
+/// The title and the tabs, above every pane.
+struct SettingsHeader: View {
+    /// Down to the lower edge of the strip.
+    static let height: CGFloat = 120
+    static let tabWidth = (SettingsTab.width - 2 * MonoMetrics.margin - 2 * padding) / CGFloat(SettingsTab.allCases.count)
+    private static let padding: CGFloat = 4
+
+    let title: String
+    /// In the order of the tabs.
+    let labels: [String]
+    let selected: SettingsTab
+    let select: (SettingsTab) -> Void
+    @FocusState private var focused: SettingsTab?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Mono.secondary.opacity(0.8))
+                // Beside the traffic lights, on their line.
+                .padding(.leading, 108 - MonoMetrics.margin)
+                .frame(height: 51)
+                // The window says it already.
+                .accessibilityHidden(true)
+            Spacer(minLength: 0)
+            strip
+        }
+        .padding(.horizontal, MonoMetrics.margin)
+        .frame(width: SettingsTab.width, height: Self.height)
+        .monoWindowContent()
+    }
+
+    private var strip: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(zip(SettingsTab.allCases, labels)), id: \.0) { tab, label in
+                button(tab, label)
+            }
+        }
+        .padding(Self.padding)
+        .monoHairline(cornerRadius: Mono.groupRadius)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: selected)
+        .onMoveCommand { direction in
+            switch direction {
+            case .left: move(-1)
+            case .right: move(1)
+            default: break
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isTabBar)
+        .accessibilityLabel(title)
+    }
+
+    private func button(_ tab: SettingsTab, _ label: String) -> some View {
+        let index = SettingsTab.allCases.firstIndex(of: tab) ?? 0
+        return Button { select(tab) } label: { SettingsTabLabel(symbol: tab.symbol, title: label) }
+            .buttonStyle(TabStyle(isSelected: tab == selected))
+            .focused($focused, equals: tab)
+            // Command-1 is the first tab.
+            .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(tab == selected ? .isSelected : [])
+    }
+
+    /// The arrow keys go to the tab beside the focused one.
+    private func move(_ step: Int) {
+        let tabs = SettingsTab.allCases
+        guard let index = tabs.firstIndex(of: focused ?? selected), tabs.indices.contains(index + step) else { return }
+        focused = tabs[index + step]
+        select(tabs[index + step])
+    }
+
+    private struct TabStyle: ButtonStyle {
+        let isSelected: Bool
+
+        func makeBody(configuration: Configuration) -> some View {
+            let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+            configuration.label
+                .foregroundStyle(isSelected ? Mono.accent : Mono.primary.opacity(0.78))
+                .background(shape.fill(isSelected ? Mono.selected : .clear))
+                .brightness(configuration.isPressed ? 0.1 : 0)
+                .contentShape(shape)
+                .contentShape(.focusEffect, shape)
+        }
+    }
+}
+
+/// The picture and the name in one tab.
+struct SettingsTabLabel: View {
+    static let size: CGFloat = 10
+    /// "Prywatność" is a little wider than a ninth of the strip.
+    static let smallestScale: CGFloat = 0.9
+
+    let symbol: String
+    let title: String
+
+    var body: some View {
+        VStack(spacing: 3.5) {
+            Image(systemName: symbol).font(.system(size: 16)).frame(height: 20)
+            Text(title)
+                .font(.system(size: Self.size, weight: .medium))
+                .lineLimit(1)
+                .allowsTightening(true)
+                .minimumScaleFactor(Self.smallestScale)
+                .padding(.horizontal, 1)
+        }
+        .padding(.top, 7)
+        .frame(width: SettingsHeader.tabWidth, height: 50, alignment: .top)
+    }
+}
+
 private struct DemoAppEntry: Identifiable {
     let name: String
     let bundleId: String
@@ -491,26 +701,22 @@ private struct SettingsPane: View {
             case .about: about
             }
         }
-        .formStyle(.grouped)
+        .formStyle(MonoFormStyle())
+        .monoWindowContent()
     }
 
     // MARK: General
 
     private var interfaceLanguage: some View {
         Section {
-            Picker(l10n.string("language.title", table: .settings), selection: Binding(
+            MonoMenuPicker(l10n.string("language.title", table: .settings), selection: Binding(
                 get: { languagePreference },
                 set: { preference in
                     languagePreference = preference
                     preference.save()
                 }
-            )) {
-                Text(l10n.string("language.system", table: .settings)).tag(UILanguagePreference.system)
-                ForEach(UILanguage.available, id: \.self) { language in
-                    Text(language.nativeName).tag(UILanguagePreference.language(language))
-                }
-            }
-            .pickerStyle(.menu)
+            ), options: [MonoMenuOption(l10n.string("language.system", table: .settings), UILanguagePreference.system)]
+                + UILanguage.available.map { MonoMenuOption($0.nativeName, .language($0)) })
             if languagePreference != launchPreference
                 || L10n.resolved(preference: languagePreference).language != l10n.language {
                 LabeledContent(l10n.string("language.notice", table: .settings)) {
@@ -537,9 +743,9 @@ private struct SettingsPane: View {
         Section(l10n.string("suggestions.title", table: .settings)) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(l10n.string("suggestions.detail", table: .settings))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                HStack(spacing: 8) {
+                    .font(MonoMetrics.detailFont)
+                    .foregroundStyle(Mono.secondary)
+                HStack(spacing: 11) {
                     ForEach(ThresholdPreset.allCases, id: \.self, content: presetButton)
                 }
             }
@@ -551,44 +757,30 @@ private struct SettingsPane: View {
                             .accessibilityLabel(l10n.string("suggestions.confidence", table: .settings))
                         Text(l10n.format("suggestions.value", table: .settings, threshold))
                             .font(.callout.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Mono.secondary)
                             .frame(width: 42, alignment: .trailing)
                     }
                     Text(l10n.string("suggestions.hint", table: .settings))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(MonoMetrics.detailFont)
+                        .foregroundStyle(Mono.secondary)
                 }
             }
         }
         Section(l10n.string("idleBar.title", table: .settings)) {
-            Picker(selection: $idleBar) {
-                ForEach(IdleBar.allCases, id: \.self) { Text($0.title(l10n: l10n)).tag($0) }
-            } label: {
-                Text(l10n.string("idleBar.when", table: .settings))
-                Text(idleBar.detail(l10n: l10n))
-            }
-            .pickerStyle(.menu)
+            MonoMenuPicker(
+                l10n.string("idleBar.when", table: .settings), detail: idleBar.detail(l10n: l10n), selection: $idleBar,
+                options: IdleBar.allCases.map { MonoMenuOption($0.title(l10n: l10n), $0) }
+            )
         }
         Section(l10n.string("shortcuts.title", table: .settings)) {
-            Picker(selection: $typeShortcut) {
-                ForEach(TypeShortcut.allCases, id: \.self) { Text($0.title(l10n: l10n)).tag($0) }
-            } label: {
-                Text(l10n.string("shortcuts.type", table: .settings))
-                Text(l10n.string("shortcuts.detail", table: .settings))
-            }
-            .pickerStyle(.menu)
-            LabeledContent(
-                l10n.string("shortcuts.hold", table: .settings), value: l10n.string("shortcuts.hold.keys", table: .settings)
+            MonoMenuPicker(
+                l10n.string("shortcuts.type", table: .settings), detail: l10n.string("shortcuts.detail", table: .settings),
+                selection: $typeShortcut, options: TypeShortcut.allCases.map { MonoMenuOption($0.title(l10n: l10n), $0) }
             )
-            LabeledContent(
-                l10n.string("shortcuts.cancel", table: .settings), value: l10n.string("shortcuts.cancel.keys", table: .settings)
-            )
-            LabeledContent(
-                l10n.string("shortcuts.stop", table: .settings), value: l10n.string("shortcuts.stop.keys", table: .settings)
-            )
-            LabeledContent(
-                l10n.string("history.title", table: .settings), value: l10n.string("shortcuts.history", table: .settings)
-            )
+            MonoValueRow(title: l10n.string("shortcuts.hold", table: .settings), value: l10n.string("shortcuts.hold.keys", table: .settings))
+            MonoValueRow(title: l10n.string("shortcuts.cancel", table: .settings), value: l10n.string("shortcuts.cancel.keys", table: .settings))
+            MonoValueRow(title: l10n.string("shortcuts.stop", table: .settings), value: l10n.string("shortcuts.stop.keys", table: .settings))
+            MonoValueRow(title: l10n.string("history.title", table: .settings), value: l10n.string("shortcuts.history", table: .settings))
         }
     }
 
@@ -604,7 +796,7 @@ private struct SettingsPane: View {
                         }
                         Text(app.name)
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Mono.secondary)
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -621,17 +813,21 @@ private struct SettingsPane: View {
     private var actions: some View {
         Section {
             Picker(l10n.string("actions.title", table: .settings), selection: $policy) {
-                ForEach(ActingPolicy.allCases, id: \.self) { Text(policyTitle($0)).tag($0) }
+                ForEach(ActingPolicy.allCases, id: \.self) { choice in
+                    MonoRadioLabel(title: policyTitle(choice), isFirst: choice == ActingPolicy.allCases.first).tag(choice)
+                }
             }
             .pickerStyle(.radioGroup)
             .labelsHidden()
+            // The options bring some of the row's own space.
+            .padding(.vertical, 11 - MonoMetrics.rowPadding - 8)
             if policy == .neverAsk {
                 Label(
                     l10n.string("actions.warning", table: .settings),
                     systemImage: "exclamationmark.triangle.fill"
                 )
-                .font(.caption)
-                .foregroundStyle(.red)
+                .font(MonoMetrics.detailFont)
+                .foregroundStyle(Mono.warning)
             }
         } header: {
             Text(l10n.string("actions.title", table: .settings))
@@ -690,19 +886,18 @@ private struct SettingsPane: View {
         )
         .disabled(!micEnabled)
         Section(l10n.string("voice.speech", table: .settings)) {
-            Picker(selection: $voiceEngine) {
-                ForEach(VoiceEngineKind.allCases, id: \.self) { kind in
-                    Text(l10n.string(
-                        kind == .parakeet ? "voice.parakeet" : "voice.apple", table: .settings
-                    )).tag(kind)
-                }
-            } label: {
-                Text(l10n.string("voice.engine", table: .settings))
-                Text(l10n.string(
+            MonoMenuPicker(
+                l10n.string("voice.engine", table: .settings),
+                detail: l10n.string(
                     voiceEngine == .parakeet ? "voice.parakeet.detail" : "voice.apple.detail", table: .settings
-                ))
-            }
-            .pickerStyle(.menu)
+                ),
+                selection: $voiceEngine,
+                options: VoiceEngineKind.allCases.map { kind in
+                    MonoMenuOption(
+                        l10n.string(kind == .parakeet ? "voice.parakeet" : "voice.apple", table: .settings), kind
+                    )
+                }
+            )
             SpeechLanguageRow(engine: voiceEngine, onChange: onSpeechLanguageChange)
         }
         Section(l10n.string("voice.replies", table: .settings)) {
@@ -726,7 +921,7 @@ private struct SettingsPane: View {
             ModelsSections(controller: library, state: library.state)
         } else {
             Section(l10n.string("models.downloads", table: .settings)) {
-                Text(l10n.string("models.demo", table: .settings)).foregroundStyle(.secondary)
+                Text(l10n.string("models.demo", table: .settings)).foregroundStyle(Mono.secondary)
             }
         }
         Section {
@@ -735,11 +930,11 @@ private struct SettingsPane: View {
                 Text(l10n.string("performance.faster.detail", table: .settings))
             }
             if let lastActionMs, let medianActionMs {
-                LabeledContent(l10n.string("performance.last", table: .settings), value: duration(lastActionMs))
-                LabeledContent(l10n.string("performance.median", table: .settings), value: duration(medianActionMs))
+                MonoValueRow(title: l10n.string("performance.last", table: .settings), value: duration(lastActionMs))
+                MonoValueRow(title: l10n.string("performance.median", table: .settings), value: duration(medianActionMs))
             } else {
                 Text(l10n.string("performance.empty", table: .settings))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Mono.secondary)
             }
         } header: {
             Text(l10n.string("performance.title", table: .settings))
@@ -763,7 +958,7 @@ private struct SettingsPane: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(l10n.string("app.name", table: .settings)).font(.title2.weight(.semibold))
                     if let version = UpdateModel.installedVersion {
-                        Text(l10n.format("about.version", table: .settings, version)).foregroundStyle(.secondary)
+                        Text(l10n.format("about.version", table: .settings, version)).foregroundStyle(Mono.secondary)
                     }
                 }
             }
@@ -796,17 +991,13 @@ private struct SettingsPane: View {
         Button {
             threshold = option.value
         } label: {
-            VStack(spacing: 4) {
-                Text(option.title(l10n: l10n)).font(.callout.weight(.medium))
-                Text(option.subtitle(l10n: l10n)).font(.caption2).foregroundStyle(.secondary)
+            VStack(spacing: 3) {
+                Text(option.title(l10n: l10n)).fontWeight(.semibold)
+                Text(option.subtitle(l10n: l10n)).font(MonoMetrics.detailFont).foregroundStyle(Mono.secondary)
             }
-            .frame(maxWidth: .infinity, minHeight: 50)
-            .background(preset == option ? Color.accentColor.opacity(0.14) : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(preset == option ? Color.accentColor : Color.secondary.opacity(0.25)))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .frame(maxWidth: .infinity, minHeight: 56)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MonoCardStyle(isSelected: preset == option))
         .accessibilityAddTraits(preset == option ? .isSelected : [])
     }
 
@@ -857,8 +1048,8 @@ private struct ModelsSections: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title(package))
                     Text(l10n.string("models.\(package.id).detail", table: .settings))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(MonoMetrics.detailFont)
+                        .foregroundStyle(Mono.secondary)
                 }
                 Spacer()
                 actions(package, status: status)
@@ -878,7 +1069,7 @@ private struct ModelsSections: View {
                 Spacer()
                 licenses(package)
             }
-            .font(.caption)
+            .font(MonoMetrics.detailFont)
         }
         if needsTerms(package), status != .installed {
             Toggle(l10n.format("models.accept", table: .settings, package.artifacts.first?.license ?? ""), isOn: Binding(
@@ -924,20 +1115,20 @@ private struct ModelsSections: View {
     private func statusLine(_ package: ModelPackage, status: ModelPackageStatus) -> some View {
         switch status {
         case .notInstalled:
-            Text(l10n.format("models.notInstalled", table: .settings, size(package.bytes))).foregroundStyle(.secondary)
+            Text(l10n.format("models.notInstalled", table: .settings, size(package.bytes))).foregroundStyle(Mono.secondary)
         case .queued:
-            Text(l10n.format("models.queued", table: .settings, size(package.bytes))).foregroundStyle(.secondary)
+            Text(l10n.format("models.queued", table: .settings, size(package.bytes))).foregroundStyle(Mono.secondary)
         case .downloading(let received):
-            Text(progressText(package, received: received)).foregroundStyle(.secondary).monospacedDigit()
+            Text(progressText(package, received: received)).foregroundStyle(Mono.secondary).monospacedDigit()
         case .finishing:
-            Text(l10n.string("models.finishing", table: .settings)).foregroundStyle(.secondary)
+            Text(l10n.string("models.finishing", table: .settings)).foregroundStyle(Mono.secondary)
         case .partial(let received):
-            Text(l10n.format("models.paused", table: .settings, size(received), size(package.bytes))).foregroundStyle(.secondary)
+            Text(l10n.format("models.paused", table: .settings, size(received), size(package.bytes))).foregroundStyle(Mono.secondary)
         case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+            Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Mono.warning)
         case .installed:
             Label(l10n.format("models.installed", table: .settings, size(package.bytes)), systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.green)
+                .foregroundStyle(Mono.primary)
         }
     }
 
@@ -945,6 +1136,10 @@ private struct ModelsSections: View {
     private func licenses(_ package: ModelPackage) -> some View {
         if package.artifacts.count == 1, let only = package.artifacts.first, let url = URL(string: only.licenseURL) {
             Link(l10n.string("models.license", table: .settings), destination: url)
+                .buttonStyle(.plain)
+                .foregroundStyle(Mono.secondary)
+                .underline()
+                .pointerStyle(.link)
         } else {
             Menu(l10n.string("models.licenses", table: .settings)) {
                 ForEach(package.artifacts) { artifact in
@@ -954,6 +1149,7 @@ private struct ModelsSections: View {
                 }
             }
             .menuStyle(.borderlessButton)
+            .tint(Mono.secondary)
             .fixedSize()
         }
     }

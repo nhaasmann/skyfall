@@ -4,13 +4,14 @@ import SwiftUI
 import SkyfallCore
 import SkyfallL10n
 import SkyfallSession
+import SkyfallTheme
 
 // ---------------------------------------------------------------------------
 // The onboarding window: a six-step rail on the left, the step's content on
 // the right, and a fixed footer that holds the step's one action (Download,
-// Prepare, Continue…), never inside the scrolling content. Same visual language as the
-// overlay (panel surface, semantic colors, caption callouts); the progress
-// bar never animates past the system default (Reduce Motion friendly).
+// Prepare, Continue…), never inside the scrolling content. Same visual language as
+// Settings (Mono: surface, hairline groups, one white button); the progress
+// bar does not animate (Reduce Motion friendly).
 //
 // SkyfallApp --snapshots renders every step light and dark from here.
 // ---------------------------------------------------------------------------
@@ -152,7 +153,7 @@ public struct OnboardingRootView: View {
     public var body: some View {
         HStack(spacing: 0) {
             rail
-            Divider()
+            Rectangle().fill(Mono.divider).frame(width: 1)
             VStack(spacing: 0) {
                 // Every step scrolls when the window is small; its action
                 // never does: that one lives in the footer.
@@ -163,11 +164,14 @@ public struct OnboardingRootView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .id(current)
-                Divider()
+                Rectangle().fill(Mono.divider).frame(height: 1)
                 footer
             }
         }
+        .buttonStyle(MonoPushStyle())
+        .progressViewStyle(MonoProgressStyle())
         .frame(minWidth: 640, minHeight: 500)
+        .monoWindowContent()
         .task { await pollPermissions() }
         .onChange(of: current) { _, step in
             if step == .download { scanInstalled() }
@@ -215,7 +219,7 @@ public struct OnboardingRootView: View {
         .padding(.horizontal, 10)
         .frame(width: 190)
         .frame(maxHeight: .infinity)
-        .background(Color.primary.opacity(0.03))
+        .background(Mono.well.opacity(0.6))
     }
 
     private func railRow(_ step: OnboardingStep) -> some View {
@@ -230,13 +234,13 @@ public struct OnboardingRootView: View {
             HStack(spacing: 10) {
                 Image(systemName: isDone ? "checkmark.circle.fill" : "\(step.rawValue + 1).circle\(isCurrent ? ".fill" : "")")
                     .font(.system(size: 16))
-                    .foregroundStyle(isDone || isCurrent ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(isDone || isCurrent ? Mono.accent : Mono.secondary)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
                         .font(.system(size: 13, weight: isCurrent ? .semibold : .regular))
                     Text(caption)
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Mono.secondary)
                         .monospacedDigit()
                 }
                 Spacer(minLength: 0)
@@ -245,8 +249,8 @@ public struct OnboardingRootView: View {
             .padding(.vertical, 7)
             .contentShape(Rectangle())
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isCurrent ? Color.primary.opacity(0.08) : .clear)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isCurrent ? Mono.selected : .clear)
             )
         }
         .buttonStyle(.plain)
@@ -295,19 +299,17 @@ public struct OnboardingRootView: View {
                 .accessibilityAddTraits(.isHeader)
             Text(detail)
                 .font(.system(size: 13))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Mono.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func card(@ViewBuilder _ content: () -> some View) -> some View {
         content()
-            .padding(12)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.primary.opacity(0.04))
-            )
+            .monoHairline(cornerRadius: Mono.groupRadius)
     }
 
     /// An icon, a title and a line of detail.
@@ -315,7 +317,7 @@ public struct OnboardingRootView: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 17))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Mono.primary)
                 .frame(width: 26)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -323,7 +325,7 @@ public struct OnboardingRootView: View {
                     .font(.system(size: 13, weight: .medium))
                 Text(detail)
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Mono.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -334,7 +336,7 @@ public struct OnboardingRootView: View {
         Label {
             Text(text).font(.system(size: 13, weight: .medium))
         } icon: {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            Image(systemName: "checkmark.circle.fill")
         }
     }
 
@@ -352,7 +354,7 @@ public struct OnboardingRootView: View {
                         .accessibilityAddTraits(.isHeader)
                     Text(string("welcome.subtitle"))
                         .font(.system(size: 14))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Mono.secondary)
                 }
             }
             Text(string("welcome.detail"))
@@ -408,7 +410,7 @@ public struct OnboardingRootView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(string("voice.included"))
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Mono.secondary)
                     ForEach(controller.lock.voice) { artifact in
                         artifactCard(artifact)
                     }
@@ -419,7 +421,7 @@ public struct OnboardingRootView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(string("download.token.detail"))
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Mono.secondary)
                     SecureField(string("download.token.placeholder"), text: $tokenDraft)
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 380)
@@ -439,32 +441,23 @@ public struct OnboardingRootView: View {
             HStack(spacing: 10) {
                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")
                     .font(.system(size: 16))
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(selected ? Mono.accent : Mono.secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Mono.primary)
                     Text(detail)
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Mono.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(selected ? Color.accentColor.opacity(0.08) : Color.primary.opacity(0.04))
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(selected ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
-            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MonoCardStyle(isSelected: selected))
         .disabled(busy)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -483,17 +476,20 @@ public struct OnboardingRootView: View {
                             "download.fileInfo", table: .onboarding, artifact.sizeLabel(l10n: l10n), artifact.license
                         ))
                             .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Mono.secondary)
                     }
                     Spacer()
                     if status == .verified {
                         Label(string("download.installed"), systemImage: "checkmark.circle.fill")
                             .font(.system(size: 11))
-                            .foregroundStyle(.green)
                     }
                     if let url = URL(string: artifact.licenseURL) {
                         Link(string("download.license"), destination: url)
                             .font(.system(size: 11))
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Mono.secondary)
+                            .underline()
+                            .pointerStyle(.link)
                             .accessibilityLabel(l10n.format("download.license.label", table: .onboarding, artifact.name))
                     }
                 }
@@ -511,7 +507,7 @@ public struct OnboardingRootView: View {
                             .frame(maxWidth: 180)
                         Text(l10n.format("download.checkingProgress", table: .onboarding, fraction * 100))
                             .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Mono.secondary)
                             .monospacedDigit()
                     }
                 }
@@ -527,7 +523,7 @@ public struct OnboardingRootView: View {
                 case .failed(let message):
                     Label(message, systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 12))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Mono.warning)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -574,7 +570,7 @@ public struct OnboardingRootView: View {
                                 "prepare.timing", table: .onboarding, prepareResult.loadMs / 1000, prepareResult.decideMs
                             ))
                                 .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Mono.secondary)
                                 .monospacedDigit()
                         }
                     }
@@ -585,7 +581,7 @@ public struct OnboardingRootView: View {
                         if preparing { ProgressView().controlSize(.small) }
                         Text(prepareStatus)
                             .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Mono.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -650,14 +646,14 @@ public struct OnboardingRootView: View {
             HStack(spacing: 10) {
                 Image(systemName: granted ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 16))
-                    .foregroundStyle(granted ? Color.green : Color.secondary)
+                    .foregroundStyle(granted ? Mono.accent : Mono.secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(required ? title : l10n.format("permissions.optional", table: .onboarding, title))
                         .font(.system(size: 13, weight: .medium))
                     if let footnote, !granted {
                         Text(footnote)
                             .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Mono.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -684,7 +680,7 @@ public struct OnboardingRootView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(string("tryIt.request"))
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Mono.secondary)
                     Text(string("tryIt.example"))
                         .font(.system(size: 16, weight: .medium))
                 }
@@ -742,7 +738,7 @@ public struct OnboardingRootView: View {
             footerActions
                 .fixedSize()
         }
-        .controlSize(.large)
+        .buttonStyle(MonoPushStyle(isTall: true))
         .padding(.horizontal, 20)
         .frame(height: 60)
     }
@@ -779,7 +775,7 @@ public struct OnboardingRootView: View {
     private func footerHint(_ text: String, isError: Bool = false) -> some View {
         Text(text)
             .font(.system(size: 11))
-            .foregroundStyle(isError ? Color.red : Color.secondary)
+            .foregroundStyle(isError ? Mono.warning : Mono.secondary)
             .monospacedDigit()
             .lineLimit(2)
             .help(text)
@@ -833,7 +829,7 @@ public struct OnboardingRootView: View {
         _ title: String, enabled: Bool = true, action: @escaping () -> Void
     ) -> some View {
         Button(title, action: action)
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(MonoPushStyle(.main, isTall: true))
             .keyboardShortcut(.defaultAction)
             .disabled(!enabled)
     }

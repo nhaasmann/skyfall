@@ -1,5 +1,7 @@
 import SkyfallL10n
+import SkyfallOnboarding
 import SkyfallSession
+import SkyfallTheme
 import SwiftUI
 
 // ---------------------------------------------------------------------------
@@ -78,12 +80,12 @@ struct AgentLimitsSheet: View {
                     )
                 }
                 Section {
-                    Picker(l10n.string("limits.apps", table: .settings), selection: Binding(
+                    MonoMenuPicker(l10n.string("limits.apps", table: .settings), selection: Binding(
                         get: { limits.apps != nil }, set: { limits.apps = $0 ? limits.apps ?? [:] : nil }
-                    )) {
-                        Text(l10n.string("limits.all", table: .settings)).tag(false)
-                        Text(l10n.string("limits.only", table: .settings)).tag(true)
-                    }
+                    ), options: [
+                        MonoMenuOption(l10n.string("limits.all", table: .settings), false),
+                        MonoMenuOption(l10n.string("limits.only", table: .settings), true),
+                    ])
                     if let apps = limits.apps {
                         ForEach(apps.sorted { $0.value < $1.value }, id: \.key) { bundleId, app in
                             LabeledContent(app) {
@@ -103,14 +105,20 @@ struct AgentLimitsSheet: View {
                     )
                 }
             }
-            .formStyle(.grouped)
+            .formStyle(MonoFormStyle())
+            Rectangle().fill(Mono.divider).frame(height: 1).accessibilityHidden(true)
             HStack {
-                Button(l10n.string("limits.remove", table: .settings)) { limits = AgentLimits() }.disabled(limits.isEmpty)
+                Button(l10n.string("limits.remove", table: .settings)) { limits = AgentLimits() }
+                    .buttonStyle(MonoPushStyle(isTall: true))
+                    .disabled(limits.isEmpty)
                 Spacer()
-                Button(l10n.string("limits.done", table: .settings)) { dismiss() }.keyboardShortcut(.defaultAction)
+                Button(l10n.string("limits.done", table: .settings)) { dismiss() }
+                    .buttonStyle(MonoPushStyle(.main, isTall: true))
+                    .keyboardShortcut(.defaultAction)
             }
             .padding()
         }
         .frame(width: 440, height: 500)
+        .monoWindowContent()
     }
 }
