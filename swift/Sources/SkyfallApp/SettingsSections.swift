@@ -4,6 +4,7 @@ import SkyfallCore
 import SkyfallL10n
 import SkyfallOnboarding
 import SkyfallSession
+import SkyfallTheme
 import SkyfallVoice
 import SwiftUI
 import UniformTypeIdentifiers
@@ -13,20 +14,6 @@ import UniformTypeIdentifiers
 // macOS holds the truth (login item, permissions, microphones) they read it
 // again whenever it may have changed.
 // ---------------------------------------------------------------------------
-
-private struct Footnote: View {
-    let text: String
-
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
 
 // MARK: - General
 
@@ -50,8 +37,8 @@ struct StartAtLoginSection: View {
             }
             if let problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                    .font(MonoMetrics.detailFont)
+                    .foregroundStyle(Mono.warning)
             }
         }
         .onAppear { status = LoginItem.status }
@@ -146,7 +133,7 @@ struct PermissionsSection: View {
         LabeledContent {
             if isGranted {
                 Label(l10n.string("permissions.allowed", table: .settings), systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Mono.primary)
             } else {
                 Button(l10n.string("permissions.allow", table: .settings), action: allow)
                     .accessibilityLabel(l10n.format("permissions.allow.label", table: .settings, title))
@@ -179,7 +166,7 @@ struct BlockedAppsSection: View {
         } header: {
             Text(l10n.string("actions.blocked", table: .settings))
         } footer: {
-            Footnote(l10n.string("actions.blocked.detail", table: .settings))
+            SettingsFootnote(l10n.string("actions.blocked.detail", table: .settings))
         }
     }
 }
@@ -261,16 +248,15 @@ struct MicrophoneRows: View {
     @State private var inputs = AudioInputs.available()
 
     var body: some View {
-        Picker(selection: Binding(get: { chosen }, set: change)) {
-            Text(l10n.string("voice.default", table: .settings)).tag(String?.none)
-            Divider()
-            ForEach(inputs) { Text($0.name).tag(Optional($0.id)) }
-            if let chosen, isMissing { Text(l10n.string("voice.disconnected", table: .settings)).tag(Optional(chosen)) }
-        } label: {
-            Text(l10n.string("permissions.mic", table: .settings))
-            if isMissing { Text(l10n.string("voice.disconnected.detail", table: .settings)) }
-        }
-        .pickerStyle(.menu)
+        MonoMenuPicker(
+            l10n.string("permissions.mic", table: .settings),
+            detail: isMissing ? l10n.string("voice.disconnected.detail", table: .settings) : nil,
+            selection: Binding(get: { chosen }, set: change),
+            groups: [
+                [MonoMenuOption(l10n.string("voice.default", table: .settings), String?.none)],
+                inputs.map { MonoMenuOption($0.name, Optional($0.id)) } + missing,
+            ]
+        )
         .task {
             while !Task.isCancelled {
                 inputs = AudioInputs.available()
@@ -283,9 +269,13 @@ struct MicrophoneRows: View {
                     .frame(width: 180)
                     .accessibilityLabel(l10n.string("voice.level", table: .settings))
             } else {
-                Text(l10n.string("voice.off", table: .settings)).foregroundStyle(.secondary)
+                Text(l10n.string("voice.off", table: .settings)).foregroundStyle(Mono.secondary)
             }
         }
+    }
+
+    private var missing: [MonoMenuOption<String?>] {
+        isMissing ? [MonoMenuOption(l10n.string("voice.disconnected", table: .settings), chosen)] : []
     }
 
     private var isMissing: Bool {
@@ -308,15 +298,14 @@ struct SpeechLanguageRow: View {
     @State private var languages: [String] = []
 
     var body: some View {
-        Picker(selection: Binding(get: { chosen }, set: change)) {
-            ForEach(choices, id: \.self) { Text(Self.name($0, l10n: l10n)).tag($0) }
-        } label: {
-            Text(l10n.string("voice.language", table: .settings))
-            Text(engine == .appleSpeechAnalyzer
-                 ? l10n.string("voice.language.detail", table: .settings)
-                 : l10n.string("voice.language.apple", table: .settings))
-        }
-        .pickerStyle(.menu)
+        MonoMenuPicker(
+            l10n.string("voice.language", table: .settings),
+            detail: engine == .appleSpeechAnalyzer
+                ? l10n.string("voice.language.detail", table: .settings)
+                : l10n.string("voice.language.apple", table: .settings),
+            selection: Binding(get: { chosen }, set: change),
+            options: choices.map { MonoMenuOption(Self.name($0, l10n: l10n), $0) }
+        )
         .disabled(engine != .appleSpeechAnalyzer)
         .task { languages = await AppleSpeechEngine.supportedLanguages() }
     }
@@ -381,8 +370,8 @@ struct SpeechCorrectionsSection: View {
                     Text(l10n.string("corrections.meant", table: .settings)).frame(maxWidth: .infinity, alignment: .leading)
                     removeButton {}.hidden()
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(MonoMetrics.detailFont)
+                .foregroundStyle(Mono.secondary)
                 .accessibilityHidden(true)
             }
             ForEach($rows) { $row in
@@ -414,17 +403,17 @@ struct SpeechCorrectionsSection: View {
             Text(l10n.string("corrections.title", table: .settings))
             Text(l10n.string("corrections.detail", table: .settings))
         } footer: {
-            Footnote(l10n.string("corrections.note", table: .settings))
+            SettingsFootnote(l10n.string("corrections.note", table: .settings))
         }
         .onChange(of: rows) { try? CustomWords.save(SpeechCorrection.words(rows)) }
     }
 
     private var arrow: some View {
-        Image(systemName: "arrow.right").foregroundStyle(.secondary).accessibilityHidden(true)
+        Image(systemName: "arrow.right").foregroundStyle(Mono.secondary).accessibilityHidden(true)
     }
 
     private func removeButton(_ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: "minus.circle.fill").foregroundStyle(.secondary) }
+        Button(action: action) { Image(systemName: "minus.circle.fill").foregroundStyle(Mono.secondary) }
             .buttonStyle(.plain)
     }
 }
@@ -548,11 +537,10 @@ struct ReplyVoiceRows: View {
     var body: some View {
         Group {
             let available = engine == .system || kokoroDirectory(modelsRoot: SkyfallCore.modelRoot()) != nil
-            Picker(l10n.string("reply.engine", table: .settings), selection: $engine) {
-                Text(l10n.string("reply.system", table: .settings)).tag(ReplyVoiceEngine.system)
-                Text(l10n.string("reply.kokoro", table: .settings)).tag(ReplyVoiceEngine.kokoro)
-            }
-            .pickerStyle(.menu)
+            MonoMenuPicker(l10n.string("reply.engine", table: .settings), selection: $engine, options: [
+                MonoMenuOption(l10n.string("reply.system", table: .settings), .system),
+                MonoMenuOption(l10n.string("reply.kokoro", table: .settings), .kokoro),
+            ])
             .onChange(of: engine) {
                 VoiceSettings().replyEngine = engine
                 engineChanged()
@@ -568,12 +556,12 @@ struct ReplyVoiceRows: View {
                 voicePicker("reply.chinese", choices: menu, selection: $chinese)
                     .onChange(of: chinese) { VoiceSettings().chineseReplyVoice = chinese }
             } else if available {
-                Picker(l10n.string("reply.speaker", table: .settings), selection: $speaker) {
-                    ForEach(VoiceSettings.kokoroSpeakers.indices, id: \.self) { id in
-                        Text(ReplyVoices.speakerTitle(id, l10n: l10n)).tag(Int32(id))
+                MonoMenuPicker(
+                    l10n.string("reply.speaker", table: .settings), selection: $speaker,
+                    options: VoiceSettings.kokoroSpeakers.indices.map { id in
+                        MonoMenuOption(ReplyVoices.speakerTitle(id, l10n: l10n), Int32(id))
                     }
-                }
-                .pickerStyle(.menu)
+                )
                 .onChange(of: speaker) { VoiceSettings().kokoroSpeakerId = speaker }
             } else {
                 LabeledContent(l10n.string("models.kokoro", table: .settings)) {
@@ -588,12 +576,13 @@ struct ReplyVoiceRows: View {
                 ) {
                     Text(l10n.string("reply.speed", table: .settings))
                 } minimumValueLabel: {
-                    Text(l10n.string("reply.slow", table: .settings)).font(.caption)
+                    Text(l10n.string("reply.slow", table: .settings)).font(MonoMetrics.detailFont)
                 } maximumValueLabel: {
-                    Text(l10n.string("reply.fast", table: .settings)).font(.caption)
+                    Text(l10n.string("reply.fast", table: .settings)).font(MonoMetrics.detailFont)
                 }
                 .labelsHidden()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Mono.secondary)
+                .opacity(speaks ? 1 : 0.45)
                 .frame(width: 240)
             }
             if available {
@@ -611,18 +600,16 @@ struct ReplyVoiceRows: View {
     }
 
     private func voicePicker(_ key: String, choices: [ReplyVoices.Choice], selection: Binding<String?>) -> some View {
-        Picker(selection: selection) {
-            Text(l10n.string("reply.automatic", table: .settings)).tag(String?.none)
-            Divider()
-            ForEach(choices) { Text($0.title).tag(Optional($0.id)) }
-            if let id = selection.wrappedValue, !choices.contains(where: { $0.id == id }) {
-                Text(l10n.string("reply.missing", table: .settings)).tag(Optional(id))
-            }
-        } label: {
-            Text(l10n.string(key, table: .settings))
-            if key == "reply.chinese" { Text(l10n.string("reply.more", table: .settings)) }
+        var voices = choices.map { MonoMenuOption($0.title, Optional($0.id)) }
+        if let id = selection.wrappedValue, !choices.contains(where: { $0.id == id }) {
+            voices.append(MonoMenuOption(l10n.string("reply.missing", table: .settings), Optional(id)))
         }
-        .pickerStyle(.menu)
+        return MonoMenuPicker(
+            l10n.string(key, table: .settings),
+            detail: key == "reply.chinese" ? l10n.string("reply.more", table: .settings) : nil,
+            selection: selection,
+            groups: [[MonoMenuOption(l10n.string("reply.automatic", table: .settings), String?.none)], voices]
+        )
     }
 }
 
@@ -649,18 +636,15 @@ struct HistorySections: View {
                 Text(l10n.string("history.save", table: .settings))
                 Text(l10n.string("history.save.detail", table: .settings))
             }
-            Picker(l10n.string("history.keep", table: .settings), selection: Binding(get: { days }, set: keep)) {
-                Text(l10n.string("history.forever", table: .settings)).tag(Int?.none)
-                Text(dayCount(90)).tag(Optional(90))
-                Text(dayCount(30)).tag(Optional(30))
-                Text(dayCount(7)).tag(Optional(7))
-                Text(dayCount(1)).tag(Optional(1))
-            }
-            .pickerStyle(.menu)
+            MonoMenuPicker(
+                l10n.string("history.keep", table: .settings), selection: Binding(get: { days }, set: keep),
+                options: [MonoMenuOption(l10n.string("history.forever", table: .settings), Int?.none)]
+                    + [90, 30, 7, 1].map { MonoMenuOption(dayCount($0), Optional($0)) }
+            )
         } header: {
             Text(l10n.string("history.title", table: .settings))
         } footer: {
-            Footnote(l10n.string("history.note", table: .settings))
+            SettingsFootnote(l10n.string("history.note", table: .settings))
         }
         Section {
             LabeledContent(entryCount(count)) {

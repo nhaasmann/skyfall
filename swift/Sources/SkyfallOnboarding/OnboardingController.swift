@@ -3,6 +3,7 @@ import Foundation
 import SkyfallCore
 import SkyfallL10n
 import SkyfallSession
+import SkyfallTheme
 import SwiftUI
 
 // ---------------------------------------------------------------------------
@@ -148,7 +149,9 @@ public final class OnboardingController {
                 backing: .buffered, defer: false
             )
             window.title = l10n.string("window.title", table: .onboarding)
-            window.titlebarAppearsTransparent = false
+            window.titlebarAppearsTransparent = true
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.backgroundColor = NSColor(Mono.surface)
             window.isReleasedWhenClosed = false
             window.minSize = NSSize(width: 640, height: 500)
             window.maxSize = NSSize(width: 820, height: 760)

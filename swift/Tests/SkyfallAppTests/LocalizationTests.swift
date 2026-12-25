@@ -94,21 +94,23 @@ struct LocalizationTests {
     }
 
     @MainActor @Test(arguments: UILanguage.available.map(L10n.init))
-    func settingsToolbarFits(_ l10n: L10n) throws {
+    func settingsTabStripFits(_ l10n: L10n) throws {
         _ = NSApplication.shared
         let settings = SettingsController(l10n: l10n)
         settings.select(.general)
         let window = try #require(settings.sheetWindow)
         defer { window.close() }
         window.layoutIfNeeded()
-        let toolbar = try #require(window.toolbar)
         #expect(SettingsTab.allCases.count == 9)
         #expect(Set(SettingsTab.allCases.map(\.snapshotID)).count == 9)
         #expect(window.frame.width <= SettingsTab.width)
-        #expect(toolbar.items.count >= SettingsTab.allCases.count)
-        #expect(toolbar.visibleItems?.count == toolbar.items.count, "\(l10n.language) width \(window.frame.width)")
+        #expect(settings.tabLabels.count >= SettingsTab.allCases.count)
+        let strip = SettingsHeader.tabWidth * CGFloat(settings.tabLabels.count) + 2 * MonoMetrics.margin
+        #expect(strip <= window.frame.width, "\(l10n.language) strip \(strip)")
         for tab in SettingsTab.allCases {
-            #expect(toolbar.items.contains { $0.label == tab.title(l10n: l10n) })
+            let title = tab.title(l10n: l10n)
+            #expect(settings.tabLabels.contains(title))
+            #expect(settingsTabLabelFits(title), "\(l10n.language) \(title)")
         }
     }
 
