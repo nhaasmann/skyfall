@@ -37,8 +37,7 @@ struct BarWaveView: View {
     var state: SessionState = .listening
     /// The person took over: the request stands still.
     var paused = false
-    /// The bar is folded: while Skyfall waits for "Hey Skyfall" the line
-    /// stands still.
+    /// The bar is folded: the line stands still. Speech unfolds the bar.
     var folded: Bool = false
     var awaitsPhrase = false
     var width: CGFloat = BarMorph.waveSize.width
@@ -58,7 +57,7 @@ struct BarWaveView: View {
             .accessibilityLabel(accessibilityLabel)
     }
 
-    private var activity: WaveformView.Activity {
+    var activity: WaveformView.Activity {
         if paused { return .waiting }
         switch state {
         case .stopping: return .stopping
@@ -67,8 +66,8 @@ struct BarWaveView: View {
         case .listening, .micMuted: break
         }
         if muted { return .muted }
-        guard awaitsPhrase else { return .listening }
-        return folded ? .idle : .waiting
+        if folded { return .idle }
+        return awaitsPhrase ? .waiting : .listening
     }
 
     var accessibilityLabel: String {
@@ -125,14 +124,19 @@ public struct SkyfallBarView: View {
     var wakes = false
     /// Someone is speaking right now (see VoicePresence).
     var hearsVoice = false
+    /// Skyfall reads an answer out loud right now.
+    var speaksReply = false
     /// For measuring: the bar is as wide while someone speaks as before.
     var staysNarrow = false
 
     /// The waveform takes more of the bar while someone speaks. Only beside
-    /// the state's own short word: anything longer needs its room.
+    /// the state's own short word: anything longer needs its room, and so do
+    /// the buttons, which would push the microphone out of the bar.
     var isWaveWide: Bool {
-        guard !staysNarrow, !typing, snapshot.statusText == nil, snapshot.progress == nil else { return false }
-        switch snapshot.state {
+        guard !staysNarrow, !typing, snapshot.statusText == nil, snapshot.progress == nil,
+              snapshot.undoOffer == nil, !snapshot.paused
+        else { return false }
+        switch shownState {
         case .speaking: return true
         // Speech that is not for Skyfall does not move anything.
         case .listening: return hearsVoice && !snapshot.awaitsPhrase
@@ -175,7 +179,7 @@ public struct SkyfallBarView: View {
             actsEverywhere: snapshot.policy.actsEverywhere,
             level: snapshot.inputLevel,
             muted: !snapshot.micEnabled,
-            state: snapshot.state,
+            state: shownState,
             paused: snapshot.paused,
             folded: folded,
             awaitsPhrase: snapshot.awaitsPhrase,
@@ -303,8 +307,14 @@ public struct SkyfallBarView: View {
         return l10n.string(key, table: .session)
     }
 
-    private var shownState: SessionState {
-        snapshot.state == .micMuted && snapshot.micEnabled ? .listening : snapshot.state
+    /// A running request keeps its own word while Skyfall talks.
+    var shownState: SessionState {
+        switch snapshot.state {
+        case .listening, .micMuted:
+            if speaksReply { return .speaking }
+            return snapshot.micEnabled ? .listening : snapshot.state
+        case .speaking, .acting, .stopping: return snapshot.state
+        }
     }
 
     static func timerString(_ elapsed: TimeInterval, l10n: L10n = .english) -> String {

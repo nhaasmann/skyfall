@@ -23,11 +23,14 @@ for candidate in python3.14 python3.13 python3.12 python3.11 python3; do
   minor="${minor%%.*}"
   if (( major > 23 || (major == 23 && minor >= 10) )); then pip_py="$candidate"; break; fi
 done
-[[ -n "$pip_py" ]] || {
-  echo "no interpreter with pip >= 23.10 found (the nightlies need the current" >&2
-  echo "simple-index API); install python3.12+ or upgrade pip" >&2
-  exit 1
-}
+if [[ -z "$pip_py" ]] && command -v python3 >/dev/null; then
+  # Xcode's python3 has an old pip: put a current one in build/, away from it.
+  echo "    no pip >= 23.10 here, setting one up in build/runtime/pip"
+  python3 -m venv --clear "$runtime/pip"
+  "$runtime/pip/bin/python3" -m pip install --quiet --upgrade 'pip>=23.10'
+  pip_py="$runtime/pip/bin/python3"
+fi
+[[ -n "$pip_py" ]] || { echo "no python3 found; install Xcode or python3.12+" >&2; exit 1; }
 echo "    using $pip_py ($("$pip_py" -m pip --version | awk '{print $2}'))"
 mkdir -p "$runtime/wheels"
 # litert-lm-api-nightly carries liblitert-lm.dylib; the coreai package is an
@@ -36,7 +39,9 @@ mkdir -p "$runtime/wheels"
 for pkg in "litert-lm-nightly==$LITERT_LM_VERSION" \
            "litert-lm-api-nightly==$LITERT_LM_VERSION" \
            "ai-edge-litert-sdk-apple-coreai-nightly==$COREAI_SDK_VERSION"; do
-  "$pip_py" -m pip download --no-deps --quiet -d "$runtime/wheels" "$pkg"
+  # Nothing in them runs here, so any Python can fetch them; the dylibs are
+  # checked against config/runtime.lock below.
+  "$pip_py" -m pip download --ignore-requires-python --no-deps --quiet -d "$runtime/wheels" "$pkg"
 done
 
 echo "==> extracting dylibs"

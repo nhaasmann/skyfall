@@ -161,10 +161,12 @@ final class PanelController {
     /// Never shown: measures the unfolded bar, whatever the live one is doing.
     private let barSizer: NSHostingView<PanelRoot<SkyfallBarView>>
     /// The bar as last unfolded; it keeps its content while it folds.
-    private var bar: SkyfallBarView
+    private(set) var bar: SkyfallBarView
     private var barExpanded = false
     /// Folding: the panel keeps the bar's size until the pill is all that is left.
     private var foldTask: Task<Void, Never>?
+    /// What came while the bar folds. It keeps its last look until then.
+    private var barAfterFold: SkyfallBarView?
     /// The pill goes too, once the bar has folded.
     private var hidesFolded = false
     static let foldTime: Duration = .milliseconds(600)
@@ -297,19 +299,25 @@ final class PanelController {
         if bar.isExpanded {
             foldTask?.cancel()
             foldTask = nil
+            barAfterFold = nil
             self.bar = bar
             var measured = bar
             measured.staysNarrow = true
             barSizer.rootView.content = measured
         } else if barExpanded {
+            barAfterFold = bar
             foldTask = Task { [weak self] in
                 try? await Task.sleep(for: Self.foldTime)
                 guard !Task.isCancelled, let self else { return }
                 self.foldTask = nil
+                if let latest = self.barAfterFold { self.bar = latest }
+                self.barAfterFold = nil
                 self.relayout()
                 if self.hidesFolded { self.barPanel.orderOut(nil) }
             }
-        } else if foldTask == nil {
+        } else if foldTask != nil {
+            barAfterFold = bar
+        } else {
             self.bar = bar
         }
         barExpanded = bar.isExpanded
@@ -1296,8 +1304,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     MainActor.assumeIsolated { self?.panels.pointerTrack.point = point }
                 }
             }
-            replySpeaker.onChange = { [weak real] text in
+            replySpeaker.onChange = { [weak self, weak real] text in
                 if let text { real?.replyStarted(text) } else { real?.replyEnded() }
+                // No event says so: the voice belongs to the app, not the session.
+                if let self { self.renderPanels(snapshot: self.store.snapshot) }
             }
             settings.onEchoCancellationChange = { [weak real] in real?.echoCancellationChanged() }
             newDriver = real
@@ -1531,6 +1541,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             voice.reset()
         }
         bar.hearsVoice = voice.isPresent
+        bar.speaksReply = replySpeaker.isSpeaking
         let unfolding = !panels.isBarUnfolded
         var card = SkyfallCardView(
             snapshot: snapshot,

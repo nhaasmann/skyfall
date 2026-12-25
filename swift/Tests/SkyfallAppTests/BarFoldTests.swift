@@ -1,4 +1,5 @@
 import AppKit
+import SkyfallL10n
 import SkyfallSession
 import SwiftUI
 import Testing
@@ -6,6 +7,8 @@ import Testing
 
 /// The bar folding to the pill and back.
 @MainActor @Suite struct BarFoldTests {
+    private let undo = UndoOffer(kind: .typing, label: "Undo typing", shortcut: "⌘Z", appName: "Notes")
+
     private func bar(listening: Bool) -> SkyfallBarView {
         var snapshot = SessionSnapshot()
         snapshot.state = listening ? .listening : .micMuted
@@ -65,6 +68,30 @@ import Testing
         update(panels, listening: true)
         try await Task.sleep(for: PanelController.foldTime + .milliseconds(300))
         #expect(panels.barPanel.frame == unfolded)
+    }
+
+    @Test func whatComesWhileTheBarFoldsShowsOnThePill() async throws {
+        _ = NSApplication.shared
+        let panels = PanelController()
+        update(panels, listening: true)
+        update(panels, listening: false)
+        // "Acts in every app" has its red dot on the pill, too.
+        var latest = bar(listening: false)
+        latest.idle = .icon
+        latest.snapshot.policy = .always
+        #expect(!latest.isExpanded)
+        panels.update(
+            bar: latest, card: SkyfallCardView(snapshot: SessionSnapshot()),
+            pointer: nil, targetPid: 0, hasPointer: false
+        )
+        // It folds with the look it had.
+        #expect(!panels.bar.snapshot.policy.actsEverywhere)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !panels.bar.snapshot.policy.actsEverywhere, .now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(panels.bar.snapshot.policy.actsEverywhere)
+        #expect(panels.barPanel.frame.size == BarMorph.pillSize)
     }
 
     @Test func theBarFoldsWhileNothingGoesOn() {
@@ -171,6 +198,61 @@ import Testing
         #expect(panels.barPanel.frame == frame)
     }
 
+    @Test(arguments: UILanguage.available.map(L10n.init))
+    func theMicrophoneStaysOnTheBarWhateverIsOnIt(_ l10n: L10n) {
+        var full = bar(listening: true)
+        full.hearsVoice = true
+        full.snapshot.micEnabled = true
+        full.snapshot.target = TargetInfo(appName: "Safari", pid: 1, location: String(repeating: "Long title ", count: 20))
+        func fits(_ bar: SkyfallBarView) -> Bool {
+            var measured = bar
+            measured.staysNarrow = true
+            func width(_ bar: SkyfallBarView) -> CGFloat {
+                NSHostingView(rootView: bar.environment(\.l10n, l10n)).fittingSize.width
+            }
+            // The panel is as wide as the measured bar.
+            return width(bar) <= width(measured)
+        }
+        #expect(full.isWaveWide)
+        #expect(fits(full))
+        full.snapshot.undoOffer = undo
+        #expect(fits(full))
+        full.speaksReply = true
+        #expect(fits(full))
+    }
+
+    @Test func theBarShowsThatSkyfallTalks() {
+        var bar = bar(listening: true)
+        bar.speaksReply = true
+        #expect(bar.shownState == .speaking)
+        #expect(bar.isWaveWide)
+        bar.snapshot.state = .micMuted
+        #expect(bar.shownState == .speaking)
+        // What is being done matters more.
+        bar.snapshot.state = .acting
+        #expect(bar.shownState == .acting)
+        bar.snapshot.state = .stopping
+        #expect(bar.shownState == .stopping)
+        bar.speaksReply = false
+        bar.snapshot.state = .listening
+        #expect(bar.shownState == .listening)
+    }
+
+    @Test func theFoldedLineStandsStillUntilSomethingGoesOn() {
+        func activity(_ state: SessionState = .listening, muted: Bool = false, folded: Bool = true, awaits: Bool = false)
+            -> WaveformView.Activity {
+            BarWaveView(
+                actsEverywhere: false, level: 0, muted: muted, state: state, folded: folded, awaitsPhrase: awaits
+            ).activity
+        }
+        #expect(activity() == .idle)
+        #expect(activity(awaits: true) == .idle)
+        #expect(activity(muted: true) == .muted)
+        #expect(activity(.speaking) == .speaking)
+        #expect(activity(folded: false) == .listening)
+        #expect(activity(folded: false, awaits: true) == .waiting)
+    }
+
     @Test func theWaveformWidensOnlyBesideAShortWord() {
         func isWide(_ change: (inout SkyfallBarView) -> Void) -> Bool {
             var bar = bar(listening: true)
@@ -186,6 +268,9 @@ import Testing
         #expect(!isWide { $0.typing = true; $0.snapshot.state = .speaking })
         #expect(!isWide { $0.snapshot.awaitsPhrase = true })
         #expect(!isWide { $0.snapshot.state = .acting })
+        // Buttons need the room.
+        #expect(!isWide { $0.snapshot.undoOffer = undo })
+        #expect(!isWide { $0.snapshot.paused = true })
         #expect(!isWide { $0.snapshot.statusText = "Hold ⌥Space to talk" })
     }
 

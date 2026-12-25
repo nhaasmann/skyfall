@@ -10,7 +10,44 @@ import Testing
     return !label.isEmpty && width <= SettingsHeader.tabWidth - 2
 }
 
+/// Clicks the middle of a tab's place in the strip, as a person would.
+@MainActor func clickSettingsTab(_ index: Int, in window: NSWindow) throws {
+    let content = try #require(window.contentView)
+    let point = NSPoint(
+        x: (SettingsTab.width - SettingsHeader.tabWidth * CGFloat(SettingsTab.allCases.count)) / 2
+            + SettingsHeader.tabWidth * (CGFloat(index) + 0.5),
+        // The strip ends where the header ends.
+        y: content.bounds.height - SettingsHeader.height + 30
+    )
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        window.sendEvent(try #require(NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+            pressure: type == .leftMouseDown ? 1 : 0
+        )))
+    }
+}
+
 @MainActor @Suite struct SettingsTabsTests {
+    @Test("Every tab in the window can be clicked, and opens its pane")
+    func clicks() throws {
+        _ = NSApplication.shared
+        let settings = SettingsController()
+        settings.select(.general)
+        let window = try #require(settings.sheetWindow)
+        defer { window.close() }
+        // Ordered in far off any screen: SwiftUI hit-tests only then.
+        window.orderFrontRegardless()
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        // The first one last: it is the one that is open.
+        for (index, tab) in Array(SettingsTab.allCases.enumerated()).reversed() {
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            try clickSettingsTab(index, in: window)
+            #expect(settings.selectedTab == tab, "a click on tab \(index)")
+        }
+    }
+
     @Test("Every tab has its place in the strip, and the strip fits the window")
     func tabsFit() throws {
         _ = NSApplication.shared

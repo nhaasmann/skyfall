@@ -6,10 +6,11 @@
 # Safe to run again after a `git pull`. Signs with the Developer ID in the
 # keychain, else with a self-signed identity it creates once (macOS asks for
 # the login password then), so the privacy permissions survive a rebuild.
+# SKYFALL_INSTALL_TO puts it somewhere else than /Applications/Skyfall.app.
 # A copy already installed is moved to the Trash, not deleted.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-target="/Applications/Skyfall.app"
+target="${SKYFALL_INSTALL_TO:-/Applications/Skyfall.app}"
 
 open_app=1
 case "${1:-}" in
@@ -26,12 +27,20 @@ xcrun --find swift >/dev/null 2>&1 || { echo "install Xcode 27 or later first" >
 free_gb="$(df -g / | awk 'NR==2 {print $4}')"
 [[ "$free_gb" -ge 10 ]] || { echo "only $free_gb GB free, 10 GB needed" >&2; exit 1; }
 
-if ! security find-identity -v -p codesigning | grep -Eq '"(Developer ID Application:|Skyfall Local Development")'; then
+# The downloads first: when one fails, nothing on this Mac has changed yet.
+"$root/scripts/fetch_runtime.sh"
+identities="$(security find-identity -v -p codesigning)"
+if [[ "$identities" != *'"Developer ID Application:'* && "$identities" != *'"Skyfall Local Development"'* ]]; then
 	# The system's openssl: the keychain cannot read what OpenSSL 3 writes.
 	PATH="/usr/bin:$PATH" "$root/scripts/setup_local_codesign.sh"
 fi
-"$root/scripts/fetch_runtime.sh"
 "$root/scripts/build_app.sh" --release
+
+# Copied and checked beside its place, so a failure leaves the old copy there.
+staged="$(dirname "$target")/.Skyfall-new-$$.app"
+trap 'rm -rf "$staged"' EXIT
+ditto "$root/build/Skyfall.app" "$staged"
+codesign --verify --strict "$staged"
 
 if pgrep -xq Skyfall; then
 	echo "==> closing the running copy"
@@ -39,11 +48,16 @@ if pgrep -xq Skyfall; then
 	for _ in {1..20}; do pgrep -xq Skyfall || break; sleep 0.25; done
 	if pgrep -xq Skyfall; then echo "Skyfall is still running: quit it and run this again" >&2; exit 1; fi
 fi
+previous=""
 if [[ -e "$target" ]]; then
-	mv "$target" "$HOME/.Trash/Skyfall $(date +%Y-%m-%d-%H%M%S).app"
-	echo "==> moved the previous copy to the Trash"
+	previous="$HOME/.Trash/Skyfall $(date +%Y-%m-%d-%H%M%S).app"
+	mv "$target" "$previous"
 fi
-ditto "$root/build/Skyfall.app" "$target"
-codesign --verify --strict "$target"
+if ! mv "$staged" "$target"; then
+	if [[ -n "$previous" ]]; then mv "$previous" "$target"; fi
+	echo "could not put the new copy in place; the previous one is back" >&2
+	exit 1
+fi
+if [[ -n "$previous" ]]; then echo "==> moved the previous copy to the Trash"; fi
 echo "==> installed $target"
 if [[ $open_app -eq 1 ]]; then open "$target"; fi

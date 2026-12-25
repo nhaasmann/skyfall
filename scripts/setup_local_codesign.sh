@@ -7,7 +7,15 @@ set -euo pipefail
 identity_name="Skyfall Local Development"
 keychain="$(security default-keychain -d user | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/^"//; s/"$//')"
 
-if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"$identity_name\""; then
+# Not piped into `grep -q`: that ends at the first match, and with pipefail the
+# writer's broken pipe would then count as "not found".
+has_identity() {
+	local identities
+	identities="$(security find-identity -v -p codesigning 2>/dev/null)" || return 1
+	[[ "$identities" == *"\"$identity_name\""* ]]
+}
+
+if has_identity; then
 	echo "==> $identity_name already exists in the user keychain"
 	exit 0
 fi
@@ -35,7 +43,7 @@ security import "$identity_bundle" -k "$keychain" -f pkcs12 \
 	-P "$bundle_password" -T /usr/bin/codesign
 security add-trusted-cert -r trustRoot -p codeSign -k "$keychain" "$certificate"
 
-if ! security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"$identity_name\""; then
+if ! has_identity; then
 	echo "local signing identity was imported but is not valid for code signing" >&2
 	exit 1
 fi
