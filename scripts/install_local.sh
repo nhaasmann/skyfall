@@ -34,7 +34,15 @@ if [[ "$identities" != *'"Developer ID Application:'* && "$identities" != *'"Sky
 	# The system's openssl: the keychain cannot read what OpenSSL 3 writes.
 	PATH="/usr/bin:$PATH" "$root/scripts/setup_local_codesign.sh"
 fi
-"$root/scripts/build_app.sh" --release
+log="$root/build/install.log"
+echo "==> building, which is quiet for some minutes (log: $log)"
+if ! "$root/scripts/build_app.sh" --release >"$log" 2>&1; then
+	# The compiler repeats its whole command line; only the errors help.
+	echo "the build failed:" >&2
+	grep -E "error: |fatal error|Stack dump|unable to|No space left" "$log" | cut -c1-400 | sort -u | head -20 >&2 || true
+	echo "with $(xcodebuild -version 2>/dev/null | tr '\n' ' ')on macOS $(sw_vers -productVersion), $(df -g / | awk 'NR==2 {print $4}') GB free" >&2
+	exit 1
+fi
 
 # Copied and checked beside its place, so a failure leaves the old copy there.
 staged="$(dirname "$target")/.Skyfall-new-$$.app"
