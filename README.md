@@ -35,6 +35,17 @@
   <a href="#benchmarks">Benchmarks</a>
 </p>
 
+> [!NOTE]
+> **This is a fork with a monochrome design.** The original is
+> [PycKamil/skyfall](https://github.com/PycKamil/skyfall). To build this version and
+> install it on your Mac (macOS 27, Xcode 27), run:
+>
+> ```sh
+> git clone -b design/monochrome https://github.com/nhaasmann/skyfall.git ~/skyfall && ~/skyfall/scripts/install_local.sh
+> ```
+>
+> The look is described in [docs/DESIGN-MONO.md](docs/DESIGN-MONO.md).
+
 > [!WARNING]
 > **Skyfall is alpha software.** It runs on nightly builds of
 > [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM) and its Apple Core AI

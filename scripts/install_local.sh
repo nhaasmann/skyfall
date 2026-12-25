@@ -27,7 +27,8 @@ free_gb="$(df -g / | awk 'NR==2 {print $4}')"
 [[ "$free_gb" -ge 10 ]] || { echo "only $free_gb GB free, 10 GB needed" >&2; exit 1; }
 
 if ! security find-identity -v -p codesigning | grep -Eq '"(Developer ID Application:|Skyfall Local Development")'; then
-	"$root/scripts/setup_local_codesign.sh"
+	# The system's openssl: the keychain cannot read what OpenSSL 3 writes.
+	PATH="/usr/bin:$PATH" "$root/scripts/setup_local_codesign.sh"
 fi
 "$root/scripts/fetch_runtime.sh"
 "$root/scripts/build_app.sh" --release

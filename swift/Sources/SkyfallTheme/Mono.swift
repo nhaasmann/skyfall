@@ -28,7 +28,7 @@ public enum Mono {
     public static let hairline = Color.white.opacity(0.15)
     public static let divider = Color.white.opacity(0.10)
     public static let primary = Color(white: 0.96)
-    public static let secondary = Color(white: 0.68)
+    public static let secondary = Color(white: 0.72)
     /// Prominent fills: the main button, finished progress. Text on it is `onAccent`.
     public static let accent = Color.white
     public static let onAccent = Color.black

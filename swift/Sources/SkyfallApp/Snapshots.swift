@@ -82,7 +82,7 @@ enum Snapshots {
                 var look = CursorLook()
                 look.style = style
                 try renderInWindow(
-                    Form { CursorSections(look: .constant(look)) }.formStyle(.grouped),
+                    Form { CursorSections(look: .constant(look)) }.formStyle(MonoFormStyle()).monoWindowContent(),
                     size: NSSize(width: SettingsTab.width, height: SettingsTab.cursor.height), dark: dark,
                     l10n: l10n, to: dir, name: "settings-cursor-\(style.rawValue)-\(dark ? "dark" : "light")"
                 )
@@ -91,7 +91,7 @@ enum Snapshots {
 
         for dark in [false, true] {
             try renderInWindow(
-                Form { PointingSections(pointing: .constant(PointingSettings(answers: dark))) }.formStyle(.grouped),
+                Form { PointingSections(pointing: .constant(PointingSettings(answers: dark))) }.formStyle(MonoFormStyle()).monoWindowContent(),
                 size: NSSize(width: SettingsTab.width, height: SettingsTab.pointing.height), dark: dark,
                 l10n: l10n, to: dir, name: "settings-pointing-example-\(dark ? "dark" : "light")"
             )
@@ -105,7 +105,7 @@ enum Snapshots {
                         ListeningSections(
                             activation: .constant(mode), nameAlone: .constant(dark), staysAwakeSeconds: .constant(0)
                         )
-                    }.formStyle(.grouped),
+                    }.formStyle(MonoFormStyle()).monoWindowContent(),
                     size: NSSize(width: SettingsTab.width, height: 520), dark: dark,
                     l10n: l10n, to: dir, name: "settings-listening-\(mode.rawValue)-\(dark ? "dark" : "light")"
                 )
@@ -146,7 +146,7 @@ enum Snapshots {
                     AgentsSections(
                         agents: .constant(agents), model: agentsModel
                     )
-                }.formStyle(.grouped),
+                }.formStyle(MonoFormStyle()).monoWindowContent(),
                 size: NSSize(width: SettingsTab.width, height: dark ? 1010 : 830), dark: dark,
                 l10n: l10n, to: dir, name: "settings-agents-example-\(dark ? "dark" : "light")"
             )
@@ -154,7 +154,7 @@ enum Snapshots {
 
         try renderInWindow(
             Form { CursorSections(look: .constant(CursorLook(tint: .orange, size: CursorLook.sizes.upperBound))) }
-                .formStyle(.grouped),
+                .formStyle(MonoFormStyle()).monoWindowContent(),
             size: NSSize(width: SettingsTab.width, height: SettingsTab.cursor.height), dark: true,
             l10n: l10n, to: dir, name: "settings-cursor-large"
         )
@@ -173,7 +173,7 @@ enum Snapshots {
 
         for (name, words) in [("empty", [:]), ("filled", ["get hub": "GitHub", "duck line": "Dockline"])] {
             try renderInWindow(
-                Form { SpeechCorrectionsSection(words: words) }.formStyle(.grouped),
+                Form { SpeechCorrectionsSection(words: words) }.formStyle(MonoFormStyle()).monoWindowContent(),
                 size: NSSize(width: SettingsTab.width, height: 260), dark: false,
                 l10n: l10n, to: dir, name: "settings-corrections-\(name)"
             )
