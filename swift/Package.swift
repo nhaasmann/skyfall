@@ -57,6 +57,8 @@ let package = Package(
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
+        // The monochrome look: colors and shapes shared by the app and setup.
+        .target(name: "SkyfallTheme"),
         .target(
             name: "SkyfallL10n",
             resources: [.process("Resources")]
@@ -65,13 +67,13 @@ let package = Package(
         // permissions, prepare step).
         .target(
             name: "SkyfallOnboarding",
-            dependencies: ["SkyfallCore", "SkyfallSession", "SkyfallL10n", "SkyfallVoice"],
+            dependencies: ["SkyfallCore", "SkyfallSession", "SkyfallL10n", "SkyfallTheme", "SkyfallVoice"],
             resources: [.copy("Resources/app_icon_mark.png")]
         ),
         // Round 7: the session layer and the agent app.
         .target(name: "SkyfallSession", dependencies: ["SkyfallCore", "SkyfallVoice"]),
         .executableTarget(name: "SkyfallApp", dependencies: [
-            "SkyfallSession", "SkyfallOnboarding", "SkyfallVoice", "SkyfallL10n",
+            "SkyfallSession", "SkyfallOnboarding", "SkyfallVoice", "SkyfallL10n", "SkyfallTheme",
             .product(name: "AppUpdater", package: "AppUpdater"),
         ]),
         // Round 12: the test fixture app for live control (buttons, text
