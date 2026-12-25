@@ -46,7 +46,6 @@ sherpa_dylib="$runtime/libsherpa-onnx-c-api.dylib"
 onnxruntime_dylib="$runtime/libonnxruntime.dylib"
 lock="$root/config/runtime.lock"
 icon="$root/assets/AppIcon.icns"
-entitlements="$root/config/Skyfall.entitlements"
 
 [[ -f "$litert_dylib" && -f "$dispatch_dylib" && -f "$sherpa_dylib" && -f "$onnxruntime_dylib" ]] || {
 	echo "runtime dylibs missing: $runtime" >&2
@@ -225,16 +224,11 @@ if [[ -z "$sign_identity" ]] && printf '%s\n' "$identities" | grep -Fq "\"$local
 fi
 [[ -n "$sign_identity" ]] || echo "    no signing identity found: ad-hoc (privacy grants reset on every rebuild)"
 
-sign_args=(--force --sign "${sign_identity:--}")
 if [[ -n "$sign_identity" ]]; then
-	sign_args+=(--options runtime --timestamp=none)
-	for dylib in "$app"/Contents/Frameworks/*.dylib; do
-		[[ -f "$dylib" ]] || continue
-		codesign --force --sign "$sign_identity" --options runtime --timestamp=none "$dylib"
-	done
-	[[ -f "$entitlements" ]] && sign_args+=(--entitlements "$entitlements")
+	"$root/scripts/sign_local.sh" "$app" "$sign_identity"
+else
+	codesign --force --sign - "$app"
 fi
-codesign "${sign_args[@]}" "$app"
 codesign --verify --verbose=1 "$app"
 
 echo "==> done: $app"

@@ -44,6 +44,9 @@
 > git clone -b design/monochrome https://github.com/nhaasmann/skyfall.git ~/skyfall && ~/skyfall/scripts/install_local.sh
 > ```
 >
+> The Command Line Tools alone cannot build it. A Mac without Xcode can install a copy
+> built on another one: `scripts/install_local.sh --app Skyfall.zip`.
+>
 > The look is described in [docs/DESIGN-MONO.md](docs/DESIGN-MONO.md).
 
 > [!WARNING]
