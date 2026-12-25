@@ -6,6 +6,7 @@ import SkyfallCore
 import SkyfallL10n
 import SkyfallOnboarding
 import SkyfallSession
+import SkyfallTheme
 
 // ---------------------------------------------------------------------------
 // The app: panels, state, menu bar extra, settings, pointer preview, focus
@@ -61,6 +62,7 @@ class OverlayPanel: NSPanel {
         // cut off into a faint rectangle: ShadowPanel draws it.
         hasShadow = false
         hidesOnDeactivate = false
+        appearance = NSAppearance(named: .darkAqua)
         isMovableByWindowBackground = false
         contentView = content
     }
@@ -75,7 +77,8 @@ struct PanelRoot<Content: View>: View {
     var content: Content
     let l10n: L10n
 
-    var body: some View { content.skyfallLocalization(l10n) }
+    // The overlay is dark on any system.
+    var body: some View { content.skyfallLocalization(l10n).environment(\.colorScheme, .dark) }
 }
 
 /// The shadow of another panel, behind it as its child: it shows, hides and
@@ -123,6 +126,7 @@ final class RequestFieldPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = false
         hidesOnDeactivate = false
+        appearance = NSAppearance(named: .darkAqua)
         // Also while one of Skyfall's alerts is open.
         worksWhenModal = true
         contentView = content
@@ -159,9 +163,9 @@ final class PanelController {
     /// The bar as last unfolded; it keeps its content while it folds.
     private var bar: SkyfallBarView
     private var barExpanded = false
-    /// Folding: the panel keeps the bar's size until the orb is all that is left.
+    /// Folding: the panel keeps the bar's size until the pill is all that is left.
     private var foldTask: Task<Void, Never>?
-    /// The orb goes too, once the bar has folded.
+    /// The pill goes too, once the bar has folded.
     private var hidesFolded = false
     static let foldTime: Duration = .milliseconds(600)
     private let cardHost: EventForwardingHostingView<PanelRoot<LiveCardView>>
@@ -226,8 +230,8 @@ final class PanelController {
         barSizer = NSHostingView(rootView: root(barView))
         let folded = FoldingBarView(
             bar: barView, expanded: false,
-            barSize: CGSize(width: BarMorph.orbSide, height: BarMorph.orbSide),
-            orbCenter: CGPoint(x: BarMorph.orbSide / 2, y: BarMorph.orbSide / 2)
+            barSize: BarMorph.pillSize,
+            pillCenter: CGPoint(x: BarMorph.pillSize.width / 2, y: BarMorph.pillSize.height / 2)
         )
         barHost = EventForwardingHostingView(rootView: root(folded))
         // `relayout` sizes the panel; the view's own limits would hold it at the
@@ -236,7 +240,7 @@ final class PanelController {
         card = cardView
         newestCard = cardView
         cardSizer = NSHostingView(rootView: root(cardView))
-        let stage = CardStage(open: false, cardSize: CGSize(width: SkyfallCardView.width, height: 100), barHeight: 56)
+        let stage = CardStage(open: false, cardSize: CGSize(width: SkyfallCardView.width, height: 100), barHeight: 66)
         cardHost = EventForwardingHostingView(rootView: root(LiveCardView(card: cardView, stage: stage)))
         cardHost.sizingOptions = []
         pointerHost = EventForwardingHostingView(rootView: root(PointerPreviewView(
@@ -246,7 +250,7 @@ final class PanelController {
         barPanel = OverlayPanel(content: barHost, allowCapture: allowCapture)
         cardPanel = OverlayPanel(content: cardHost, allowCapture: allowCapture)
         barShadow = ShadowPanel(behind: barPanel, allowCapture: allowCapture, content: FoldingBarShadow(
-            expanded: false, barSize: folded.barSize, orbCenter: folded.orbCenter
+            expanded: false, barSize: folded.barSize, pillCenter: folded.pillCenter
         ), l10n: l10n)
         cardShadow = ShadowPanel(
             behind: cardPanel, allowCapture: allowCapture, content: LiveCardShadow(stage: stage), l10n: l10n
@@ -294,7 +298,9 @@ final class PanelController {
             foldTask?.cancel()
             foldTask = nil
             self.bar = bar
-            barSizer.rootView.content = bar
+            var measured = bar
+            measured.staysNarrow = true
+            barSizer.rootView.content = measured
         } else if barExpanded {
             foldTask = Task { [weak self] in
                 try? await Task.sleep(for: Self.foldTime)
@@ -345,8 +351,8 @@ final class PanelController {
         let frame = screen.frame
         let visible = screen.visibleFrame
 
-        let orbSize = NSSize(width: BarMorph.orbSide, height: BarMorph.orbSide)
-        let barSize = barExpanded || foldTask != nil ? barSizer.fittingSize : orbSize
+        let pillSize = BarMorph.pillSize
+        let barSize = barExpanded || foldTask != nil ? barSizer.fittingSize : pillSize
         cardSizer.rootView.content = card
         let cardSize = cardSizer.fittingSize
         func place(_ size: NSSize, cardVisible: Bool) -> NSRect {
@@ -360,23 +366,23 @@ final class PanelController {
             ), size: size)
         }
         let barFrame = place(barSize, cardVisible: cardShown)
-        // Near a screen edge the orb does not rest in the middle of the bar.
-        let orbFrame = place(orbSize, cardVisible: false)
-        let radius = BarMorph.orbSide / 2
-        let orbCenter = CGPoint(
-            x: min(max(orbFrame.midX - barFrame.minX, radius), barSize.width - radius),
-            y: min(max(barFrame.maxY - orbFrame.midY, radius), barSize.height - radius)
+        // Near a screen edge the pill does not rest in the middle of the bar.
+        let pillFrame = place(pillSize, cardVisible: false)
+        let halfWidth = pillSize.width / 2, halfHeight = pillSize.height / 2
+        let pillCenter = CGPoint(
+            x: min(max(pillFrame.midX - barFrame.minX, halfWidth), barSize.width - halfWidth),
+            y: min(max(barFrame.maxY - pillFrame.midY, halfHeight), barSize.height - halfHeight)
         )
         barHost.rootView.content = FoldingBarView(
-            bar: bar, expanded: barExpanded, barSize: barSize, orbCenter: orbCenter
+            bar: bar, expanded: barExpanded, barSize: barSize, pillCenter: pillCenter
         )
         barShadow.host.rootView.content = FoldingBarShadow(
-            expanded: barExpanded, barSize: barSize, orbCenter: orbCenter
+            expanded: barExpanded, barSize: barSize, pillCenter: pillCenter
         )
         barPanel.setFrame(barFrame, display: true)
         barShadow.surround(barFrame)
 
-        // Card: centred above the bar (the arrow points down at it).
+        // Card: centred above the bar.
         placeCard(cardSize)
         let stage = CardStage(open: cardShown, cardSize: cardSize, barHeight: barFrame.height)
         cardHost.rootView.content = LiveCardView(card: card, stage: stage)
@@ -710,12 +716,14 @@ final class RequestFieldController: NSObject, NSTextFieldDelegate {
         field.placeholderAttributedString = NSAttributedString(
             string: message ?? placeholder,
             attributes: [
-                .foregroundColor: message == nil ? NSColor.placeholderTextColor : .systemRed,
-                .font: NSFont.preferredFont(forTextStyle: .callout),
+                .foregroundColor: message == nil ? NSColor.placeholderTextColor : NSColor(Mono.warning),
+                .font: Self.font,
             ]
         )
     }
 
+    /// The status line's, which the field takes the place of.
+    static let font = NSFont.systemFont(ofSize: 15)
     private let placeholder: String
     private var shownError: String?
 
@@ -723,7 +731,8 @@ final class RequestFieldController: NSObject, NSTextFieldDelegate {
         placeholder = l10n.string("typeRequest", table: .common)
         field = NSTextField(string: "")
         field.placeholderString = placeholder
-        field.font = .preferredFont(forTextStyle: .callout)
+        field.font = Self.font
+        field.textColor = Mono.nsPrimary
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
@@ -778,6 +787,7 @@ final class RequestFieldController: NSObject, NSTextFieldDelegate {
         // Key status alone leaves the panel as first responder, and typing
         // would go nowhere. An editor already there keeps its caret.
         if field.currentEditor() == nil { panel.makeFirstResponder(field) }
+        (field.currentEditor() as? NSTextView)?.insertionPointColor = Mono.nsAccent
     }
 
     /// Hide the field and give the keyboard back, if it still has it.
@@ -1009,6 +1019,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var driver: (any SessionDriver)?
     private var eventTask: Task<Void, Never>?
     private var tickTimer: Timer?
+    /// Whether someone speaks: the bar's waveform widens then.
+    private var voice = VoicePresence()
     private var subscriptions: [AnyCancellable] = []
 
     // Global Esc-Esc-Esc... (double tap within 600 ms) cancel monitor,
@@ -1053,6 +1065,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func start() {
+        // Dark on any system; before the first window. The overlay stays dark
+        // with --light too.
+        NSApp.appearance = NSAppearance(named: lightAppearance && !darkAppearance ? .aqua : .darkAqua)
+
         PanelController.stopRequested = { [weak self] in self?.stopRequest() }
         PanelController.revealRequested = { [weak self] in self?.revealTarget() }
         PanelController.confirmRequested = { [weak self] in self?.confirmAction() }
@@ -1184,13 +1200,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? await Task.sleep(nanoseconds: 240_000_000_000)
                 exit(1)
             }
-        }
-
-        if darkAppearance {
-            NSApp.appearance = NSAppearance(named: .darkAqua)
-        }
-        if lightAppearance {
-            NSApp.appearance = NSAppearance(named: .aqua)
         }
 
         // startSession owns the event task (fold into the store, log, exit
@@ -1516,6 +1525,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bar.onType = { [weak self] in self?.typeFromBar() }
         bar.idle = settings.idleBar
         bar.wakes = settings.activation == .wakePhrase
+        if snapshot.state == .listening {
+            voice.hear(MicLevel.display(rms: snapshot.inputLevel))
+        } else {
+            voice.reset()
+        }
+        bar.hearsVoice = voice.isPresent
         let unfolding = !panels.isBarUnfolded
         var card = SkyfallCardView(
             snapshot: snapshot,
@@ -1543,7 +1558,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             targetPid: snapshot.target?.pid ?? 0, hasPointer: hasPointer
         )
         if bar.isBusy || (showsIdleBar ?? (settings.idleBar != .hidden)) {
-            // The orb is not brought in front of other panels again and again.
+            // The pill is not brought in front of other panels again and again.
             panels.showBar(toFront: bar.isExpanded)
         } else {
             panels.hideBar()

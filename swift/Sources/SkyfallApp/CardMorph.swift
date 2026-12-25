@@ -1,3 +1,4 @@
+import SkyfallTheme
 import SwiftUI
 
 /// The shape of the card on its way out of the bar: a circle rises from behind
@@ -9,7 +10,7 @@ enum CardShape {
     static let gap: CGFloat = 16
     /// Room around the card in its panel for the spring to overshoot.
     static let slack: CGFloat = 24
-    static let cornerRadius: CGFloat = 20
+    static let cornerRadius = Mono.panelRadius
     private static let hiddenDiameter: CGFloat = 36
     private static let diameter: CGFloat = 60
 

@@ -34,17 +34,14 @@ enum Snapshots {
             snapshot.target?.location = sample("sample.desktop")
             return snapshot
         }
+        try renderMono(to: dir, l10n: l10n)
         let demo = mock(28)
 
         try render(barAndCard(demo), l10n: l10n, to: dir, name: "demo-light")
         try render(barAndCard(demo), l10n: l10n, to: dir, name: "demo-dark", dark: true)
 
-        // Idle: the collapsed orb.
-        try render(SkyfallOrbView(state: .micMuted).frame(width: 80, height: 80), l10n: l10n, to: dir, name: "idle-orb")
-
-        // The live mark: the voice meter at rising levels (large and at the
-        // bar's size), then the muted and idle states.
-        try render(markSheet(), l10n: l10n, to: dir, name: "mark-levels")
+        // The waveform: the voice meter at rising levels, then every state.
+        try render(waveSheet(), l10n: l10n, to: dir, name: "mark-levels", dark: true, backdrop: .night)
 
         // Listening: the mic is live, the bar is expanded, no request yet.
         var listening = SessionSnapshot()
@@ -382,34 +379,168 @@ enum Snapshots {
         .padding(16)
     }
 
-    /// Three deterministic beats from one request, rendered from the live
-    /// SwiftUI panels with mock session data for the README animation.
+    /// Every state of the design (docs/DESIGN-MONO.md) on its near-black
+    /// backdrop, to lay beside it.
     @MainActor
-    private static func markSheet() -> some View {
-        let levels = [0.0, 0.35, 0.65, 1.0]
-        func frame(_ level: Double) -> MarkFrame {
-            MarkFrame(level: level, phase: 0.9 + level * 1.3, amplitude: 0.11 + 0.36 * level)
+    static func renderMono(to dir: URL, l10n: L10n) throws {
+        func sample(_ key: String) -> String { l10n.string(key, table: .app) }
+        func snapshot(_ state: SessionState, _ change: (inout SessionSnapshot) -> Void = { _ in }) -> SessionSnapshot {
+            var snapshot = SessionSnapshot()
+            snapshot.micEnabled = true
+            snapshot.target = TargetInfo(appName: sample("sample.finder"), pid: 0, location: sample("sample.desktop"))
+            snapshot.state = state
+            change(&snapshot)
+            return snapshot
         }
-        return VStack(spacing: 16) {
-            HStack(spacing: 16) {
-                ForEach(levels, id: \.self) { level in
-                    Canvas { context, size in MarkRenderer.draw(frame(level), in: &context, size: size) }
-                        .frame(width: 120, height: 120)
+        func bar(_ name: String, voice: Bool = false, time: Double = 0, _ snapshot: SessionSnapshot) throws {
+            var bar = SkyfallBarView(snapshot: snapshot)
+            bar.hearsVoice = voice
+            try render(
+                bar.padding(20).environment(\.waveformTime, time), l10n: l10n, to: dir, name: "mono-\(name)", dark: true, backdrop: .night
+            )
+        }
+        func pill(_ name: String, _ snapshot: SessionSnapshot) throws {
+            let size = BarMorph.pillSize
+            try render(
+                BarMorph(
+                    progress: 0, bar: SkyfallBarView(snapshot: snapshot), expanded: false, barSize: size,
+                    pillCenter: CGPoint(x: size.width / 2, y: size.height / 2)
+                ).padding(20),
+                l10n: l10n, to: dir, name: "mono-\(name)", dark: true, backdrop: .night
+            )
+        }
+        func request(_ snapshot: inout SessionSnapshot, _ text: String, _ elapsed: TimeInterval) {
+            snapshot.request = RequestInfo(id: "mono", text: text, startedAt: Date().addingTimeInterval(-elapsed - 0.2))
+        }
+
+        let waiting = snapshot(.listening) { $0.awaitsPhrase = true }
+        try pill("pill", waiting)
+        try bar("bar-wake", waiting)
+        try bar("bar-listening", snapshot(.listening) { $0.inputLevel = 0.003 })
+        try bar("bar-voice", voice: true, snapshot(.listening) { $0.inputLevel = 0.16 })
+        try bar("bar-understanding", time: 2.8, snapshot(.acting) {
+            $0.statusText = sessionText("status.understand")
+            $0.progress = 0.18
+        })
+        try bar("bar-acting", time: 2.8, snapshot(.acting) {
+            $0.statusText = sessionText("step.createFolder")
+            $0.progress = 0.66
+        })
+        try bar("bar-speaking", time: 0.7, snapshot(.speaking))
+        try bar("bar-stopping", snapshot(.stopping) { $0.progress = 0.5 })
+        try bar("bar-muted", snapshot(.micMuted) {
+            // Something just finished, or the bar would be folded.
+            request(&$0, "", 1)
+            $0.micEnabled = false
+            $0.response = .completed
+            $0.responseDoneAt = Date()
+        })
+
+        // Not in the design: what may make the bar wider or higher.
+        let everywhere = snapshot(.listening) {
+            $0.policy = .always
+            $0.awaitsPhrase = true
+        }
+        try pill("pill-everywhere", everywhere)
+        try bar("bar-everywhere", everywhere)
+        try bar("bar-paused", snapshot(.acting) {
+            request(&$0, "", 3)
+            $0.apply(.livePaused(LivePauseInfo(reason: "you took over", releasedInputs: 0, latencyMs: 0)))
+            $0.apply(.undoOffer(UndoOffer(kind: .typing, label: "Undo typing", shortcut: "⌘Z")))
+        })
+        try bar("bar-error", snapshot(.listening) { $0.apply(.error(sessionText("status.capture"))) })
+        try bar("bar-long-error", snapshot(.listening) { $0.apply(.error(sessionText("status.tap"))) })
+        try bar("bar-long-name", snapshot(.acting) {
+            $0.statusText = sessionText("status.understand")
+            $0.progress = 0.4
+            $0.target?.location = "Quarterly planning — Google Chrome"
+        })
+
+        func card(_ name: String, typing: Bool = false, _ snapshot: SessionSnapshot) throws {
+            var card = SkyfallCardView(snapshot: snapshot)
+            card.typing = typing
+            let height = NSHostingView(rootView: card.skyfallLocalization(l10n)).fittingSize.height
+            try renderInWindow(
+                card, size: NSSize(width: SkyfallCardView.width + 40, height: height + 40), dark: true,
+                l10n: l10n, to: dir, name: "mono-card-\(name)", backdrop: .night
+            )
+        }
+        func steps(_ names: [String], current: Int) -> [Step] {
+            names.enumerated().map { index, name in
+                Step(title: sessionText(name), status: index < current ? .completed : index == current ? .current : .upcoming)
+            }
+        }
+        let folder = ["step.understand", "step.findFiles", "step.createFolder"]
+        let act = ["step.understand", "step.target", "step.act"]
+        try card("understand", snapshot(.acting) {
+            request(&$0, sample("sample.request"), 0)
+            $0.steps = steps(folder, current: 0)
+        })
+        try card("create", snapshot(.acting) {
+            request(&$0, sample("sample.request"), 2)
+            $0.steps = steps(folder, current: 2)
+        })
+        var weather = ConfirmationDetails(
+            action: sessionText("verb.click"), target: sample("sample.weather"), app: "Safari")
+        try card("permission", snapshot(.acting) {
+            request(&$0, "Show me the weather forecast", 2)
+            $0.steps = steps(act, current: 2)
+            $0.apply(.confirmDetails(weather))
+            $0.apply(.permissionRequest(AppPermissionRequest(bundleId: "com.apple.Safari", name: "Safari")))
+        })
+        try card("question", snapshot(.listening) {
+            request(&$0, "Open the new one", 0)
+            $0.steps = steps(["step.understand", "step.ask"], current: 1)
+            $0.proposedAction = ProposedAction(
+                kind: .ask, p: nil, needsConfirmation: false, stage: .model,
+                question: L10n.english.format("question.yesNo", table: .session, sample("sample.newFolder"))
+            )
+        })
+        try card("paused", typing: true, snapshot(.acting) {
+            request(&$0, sample("sample.request"), 3)
+            $0.steps = steps(act, current: 2)
+            $0.apply(.livePaused(LivePauseInfo(reason: "you took over", releasedInputs: 0, latencyMs: 0)))
+            $0.apply(.undoOffer(UndoOffer(kind: .typing, label: "Undo typing", shortcut: "⌘Z")))
+        })
+        weather = ConfirmationDetails(action: sessionText("verb.click"), target: sample("sample.proceed"), app: "Safari")
+        weather.doubt = sessionText("reason.doubt")
+        try card("confirm", snapshot(.acting) {
+            request(&$0, "Press Proceed", 0)
+            $0.requestedBy = "Claude Code"
+            $0.steps = steps(act, current: 2)
+            $0.apply(.confirmDetails(weather))
+            $0.apply(.confirmRequest)
+        })
+    }
+
+    @MainActor
+    private static func waveSheet() -> some View {
+        func wave(_ activity: WaveformView.Activity, rms: Double = 0, wide: Bool = false, time: Double = 0) -> some View {
+            WaveformView(activity: activity, rms: rms)
+                .frame(width: wide ? BarMorph.wideWave : BarMorph.waveSize.width, height: BarMorph.waveSize.height)
+                .environment(\.waveformTime, time)
+        }
+        let states: [WaveformView.Activity] = [.idle, .muted, .waiting, .stopping]
+        return VStack(alignment: .leading, spacing: 16) {
+            ForEach([0.0, 0.7, 1.6], id: \.self) { time in
+                HStack(spacing: 24) {
+                    wave(.listening, rms: 0.16, wide: true, time: time)
+                    wave(.speaking, wide: true, time: time)
+                    wave(.working, time: time)
                 }
             }
-            HStack(spacing: 16) {
-                ForEach(levels, id: \.self) { level in
-                    Canvas { context, size in MarkRenderer.draw(frame(level), in: &context, size: size) }
-                        .frame(width: 30, height: 30)
-                }
-                SkyfallMarkView(activity: .muted).frame(width: 30, height: 30)
-                SkyfallMarkView(activity: .idle).frame(width: 30, height: 30)
-                SkyfallMarkView(activity: .idle).frame(width: 44, height: 44)
+            HStack(spacing: 24) {
+                ForEach([0.002, 0.008, 0.03, 0.1], id: \.self) { wave(.listening, rms: $0) }
+            }
+            HStack(spacing: 24) {
+                ForEach(states, id: \.self) { wave($0) }
             }
         }
         .padding(24)
     }
 
+    /// Three deterministic beats from one request, rendered from the live
+    /// SwiftUI panels with mock session data for the README animation.
     static func renderReadmeFrames(to dir: URL) throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
@@ -448,9 +579,9 @@ enum Snapshots {
             // In a window: ImageRenderer cannot draw the Confirm button.
             try renderInWindow(
                 barAndCard(snapshot)
-                    .frame(width: 860, height: 360, alignment: .bottom)
+                    .frame(width: 860, height: 400, alignment: .bottom)
                     .padding(.bottom, 28),
-                size: NSSize(width: 860, height: 388), dark: false, to: dir,
+                size: NSSize(width: 860, height: 428), dark: true, to: dir,
                 name: String(format: "frame-%02d", index + 1)
             )
         }
@@ -571,7 +702,8 @@ enum Snapshots {
     /// For views holding AppKit controls, which ImageRenderer leaves blank.
     @MainActor
     static func renderInWindow(
-        _ view: some View, size: NSSize, dark: Bool, l10n: L10n = .english, to dir: URL, name: String
+        _ view: some View, size: NSSize, dark: Bool, l10n: L10n = .english, to dir: URL, name: String,
+        backdrop: SnapshotBackdrop = .desktop
     ) throws {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -592,7 +724,7 @@ enum Snapshots {
         rep.size = size
         host.cacheDisplay(in: host.bounds, to: rep)
         window.close()
-        guard let image = rep.cgImage, let composited = backdropComposited(under: image),
+        guard let image = rep.cgImage, let composited = composited(image, over: backdrop, dark: dark),
               let data = NSBitmapImageRep(cgImage: composited).representation(using: .png, properties: [:])
         else { throw SnapshotsError.renderFailed(name) }
         try data.write(to: dir.appendingPathComponent("\(name).png"))
@@ -609,13 +741,23 @@ enum Snapshots {
 
     /// What the rendered view composites over: ImageRenderer has no window
     /// and no desktop, so the snapshot would otherwise float on transparency.
-    private enum SnapshotBackdrop {
+    enum SnapshotBackdrop {
         /// The desktop-like gradient the overlay panels float over.
         case desktop
         /// The standard window background the onboarding window's content
         /// sits on — the real onboarding window is a standard titled window,
         /// not a panel over the desktop.
         case window
+        /// The design image's: near-black, a little light from the top left.
+        case night
+    }
+
+    private static func composited(_ image: CGImage, over backdrop: SnapshotBackdrop, dark: Bool) -> CGImage? {
+        switch backdrop {
+        case .desktop: backdropComposited(under: image, colors: [[0.66, 0.70, 0.77, 1], [0.81, 0.83, 0.86, 1], [0.47, 0.56, 0.40, 1]])
+        case .window: windowBackgroundComposited(under: image, dark: dark)
+        case .night: backdropComposited(under: image, colors: [[0.09, 0.09, 0.09, 1], [0.03, 0.03, 0.03, 1], [0, 0, 0, 1]])
+        }
     }
 
     /// The content the renderer sees: the snapshot-surface flag plus the
@@ -649,11 +791,7 @@ enum Snapshots {
         guard let cgImage = renderer.cgImage else {
             throw SnapshotsError.renderFailed(name)
         }
-        let composited: CGImage
-        switch backdrop {
-        case .desktop: composited = backdropComposited(under: cgImage) ?? cgImage
-        case .window: composited = windowBackgroundComposited(under: cgImage, dark: dark) ?? cgImage
-        }
+        let composited = composited(cgImage, over: backdrop, dark: dark) ?? cgImage
         let rep = NSBitmapImageRep(cgImage: composited)
         guard let data = rep.representation(using: .png, properties: [:]) else {
             throw SnapshotsError.renderFailed(name)
@@ -663,10 +801,10 @@ enum Snapshots {
         print(l10n.format("snapshot.wroteSize", table: .app, url.path, String(composited.width), String(composited.height)))
     }
 
-    /// A soft desktop-like gradient (grey-blue sky above, hill green below)
+    /// A soft gradient (for the desktop: grey-blue sky above, hill green below)
     /// composited under the rendered view, so the translucent snapshot fills
     /// read as frosted glass over a desktop, like the running app.
-    private static func backdropComposited(under image: CGImage) -> CGImage? {
+    private static func backdropComposited(under image: CGImage, colors: [[CGFloat]]) -> CGImage? {
         let width = image.width, height = image.height
         let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let context = CGContext(
@@ -674,12 +812,8 @@ enum Snapshots {
             bytesPerRow: 0, space: space,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
-        let colors = [
-            CGColor(colorSpace: space, components: [0.66, 0.70, 0.77, 1])!,
-            CGColor(colorSpace: space, components: [0.81, 0.83, 0.86, 1])!,
-            CGColor(colorSpace: space, components: [0.47, 0.56, 0.40, 1])!,
-        ] as CFArray
-        guard let gradient = CGGradient(colorsSpace: space, colors: colors, locations: [0, 0.55, 1]) else { return nil }
+        let stops = colors.map { CGColor(colorSpace: space, components: $0)! } as CFArray
+        guard let gradient = CGGradient(colorsSpace: space, colors: stops, locations: [0, 0.55, 1]) else { return nil }
         // CG origin is bottom-left.
         context.drawLinearGradient(
             gradient,

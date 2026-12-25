@@ -15,8 +15,8 @@ import Testing
         #expect(try cornerAlphas(SkyfallBarView(snapshot: snapshot)) == [0, 0, 0, 0])
     }
 
-    @Test func nothingIsDrawnOutsideTheOrb() throws {
-        #expect(try cornerAlphas(SkyfallOrbView()) == [0, 0, 0, 0])
+    @Test func nothingIsDrawnOutsideThePill() throws {
+        #expect(try cornerAlphas(FoldedBarView()) == [0, 0, 0, 0])
     }
 
     @Test func nothingIsDrawnOutsideTheCard() throws {
